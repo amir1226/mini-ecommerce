@@ -1,0 +1,8 @@
+schema: schema.gql
+
+models:
+  Account:
+    model: github.com/amir1226/mini-ecommerce/graphql.Account
+    fields:
+      orders:
+        resolver: true
