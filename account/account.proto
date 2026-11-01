@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package pb;
+
+option go_package = "github.com/amir1226/mini-ecommerce/account/pb";
+
+message Account {
+  string id = 1;
+  string name = 2;
+}
+
+
+
+message PostAccountRequest {
+  string name = 1;
+}
+
+message PostAccountResponse {
+  Account account = 1;
+}
+
+message GetAccountRequest {
+  string id = 1;
+}
+
+message GetAccountResponse {
+  Account account = 1;
+}
+
+message GetAccountsRequest {
+  uint32 skip  = 1;
+  uint32 take = 2;
+}
+
+message GetAccountsResponse {
+  repeated GetAccountResponse accounts = 1;
+  int32 total = 2;
+}
+
+service AccountService {
+  rpc PostAccount(PostAccountRequest) returns (PostAccountResponse);
+  rpc GetAccount(GetAccountRequest) returns (GetAccountResponse);
+  rpc GetAccounts(GetAccountsRequest) returns (GetAccountsResponse);
+}
