@@ -11,7 +11,7 @@ import (
 )
 
 type Config struct {
-	DatabaseURL string `env:"DATABASE_URL"`
+	DatabaseURL string `envconfig:"DATABASE_URL"`
 }
 
 func main() {
@@ -35,6 +35,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to create repository: %v", err)
 	}
+	defer r.Close()
 	s := account.NewService(r)
 	port := 50051
 	log.Printf("Starting gRPC server on port %d...", port)
