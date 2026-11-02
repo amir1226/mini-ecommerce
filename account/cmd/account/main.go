@@ -36,7 +36,7 @@ func main() {
 		log.Fatalf("Failed to create repository: %v", err)
 	}
 	s := account.NewService(r)
-	port := 5001
+	port := 50051
 	log.Printf("Starting gRPC server on port %d...", port)
 	log.Fatal(account.ListenGRPC(s, port))
 }
