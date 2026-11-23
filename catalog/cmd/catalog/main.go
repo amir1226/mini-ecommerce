@@ -12,7 +12,8 @@ import (
 )
 
 type Config struct {
-	ElasticsearchURL string `envconfig:"ELASTICSEARCH_URL"`
+	ElasticsearchURL string `envconfig:"ELASTICSEARCH_URL" required:"true"`
+	Port             int    `envconfig:"PORT" default:"50052"`
 }
 
 func main() {
@@ -46,7 +47,6 @@ func main() {
 	}
 	defer r.Close()
 	s := catalog.NewService(r)
-	port := 50052
-	log.Printf("Starting gRPC server on port %d...", port)
-	log.Fatal(catalog.ListenGRPC(s, port))
+	log.Printf("Starting gRPC server on port %d...", cfg.Port)
+	log.Fatal(catalog.ListenGRPC(s, cfg.Port))
 }

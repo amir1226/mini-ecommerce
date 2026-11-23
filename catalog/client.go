@@ -44,10 +44,10 @@ func (c *Client) PostProduct(ctx context.Context, name string, description strin
 		return nil, err
 	}
 	return &Product{
-		ID:          r.Product.Id,
-		Name:        r.Product.Name,
-		Description: r.Product.Description,
-		Price:       r.Product.Price,
+		ID:          r.GetProduct().GetId(),
+		Name:        r.GetProduct().GetName(),
+		Description: r.GetProduct().GetDescription(),
+		Price:       r.GetProduct().GetPrice(),
 	}, nil
 }
 
@@ -60,10 +60,10 @@ func (c *Client) GetProduct(ctx context.Context, id string) (*Product, error) {
 		return nil, err
 	}
 	return &Product{
-		ID:          r.Product.Id,
-		Name:        r.Product.Name,
-		Description: r.Product.Description,
-		Price:       r.Product.Price,
+		ID:          r.GetProduct().GetId(),
+		Name:        r.GetProduct().GetName(),
+		Description: r.GetProduct().GetDescription(),
+		Price:       r.GetProduct().GetPrice(),
 	}, nil
 }
 
@@ -90,10 +90,10 @@ func (c *Client) GetProducts(
 	products := make([]Product, len(r.Products))
 	for i, p := range r.Products {
 		products[i] = Product{
-			ID:          p.Product.Id,
-			Name:        p.Product.Name,
-			Description: p.Product.Description,
-			Price:       p.Product.Price,
+			ID:          p.GetProduct().GetId(),
+			Name:        p.GetProduct().GetName(),
+			Description: p.GetProduct().GetDescription(),
+			Price:       p.GetProduct().GetPrice(),
 		}
 	}
 	return products, nil

@@ -6,21 +6,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/elastic/go-elasticsearch/v8"
 )
 
+const indexName = "catalog"
+
 var (
-	ErrNotFound = errors.New("Entity not found")
+	ErrNotFound = errors.New("entity not found")
 )
 
 type Repository interface {
 	Close() error
 	PutProduct(ctx context.Context, product Product) error
 	GetProductByID(ctx context.Context, id string) (*Product, error)
-	ListProducts(ctx context.Context, skip uint64, take uint64) ([]Product, error)
+	ListProducts(ctx context.Context, skip uint64, take uint64) ([]Product, uint64, error)
 	ListProductsWithIDs(ctx context.Context, ids []string) ([]Product, error)
-	SearchProducts(ctx context.Context, query string, skip uint64, take uint64) ([]Product, error)
+	SearchProducts(ctx context.Context, query string, skip uint64, take uint64) ([]Product, uint64, error)
 }
 
 type elasticSearchRepository struct {
@@ -31,6 +34,19 @@ type productDocument struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
 	Price       float64 `json:"price"`
+}
+
+// searchResult is the subset of the Elasticsearch _search response we use
+type searchResult struct {
+	Hits struct {
+		Total struct {
+			Value uint64 `json:"value"`
+		} `json:"total"`
+		Hits []struct {
+			ID     string          `json:"_id"`
+			Source productDocument `json:"_source"`
+		} `json:"hits"`
+	} `json:"hits"`
 }
 
 func NewElasticSearchRepository(ctx context.Context, url string) (Repository, error) {
@@ -51,7 +67,7 @@ func NewElasticSearchRepository(ctx context.Context, url string) (Repository, er
 	defer res.Body.Close()
 
 	if res.IsError() {
-		return nil, fmt.Errorf("Elasticsearch returned an error: %s", res.String())
+		return nil, fmt.Errorf("elasticsearch returned an error: %s", res.String())
 	}
 
 	return &elasticSearchRepository{
@@ -76,7 +92,7 @@ func (r *elasticSearchRepository) PutProduct(ctx context.Context, product Produc
 	}
 
 	res, err := r.client.Index(
-		"catalog",
+		indexName,
 		bytes.NewReader(body),
 		r.client.Index.WithDocumentID(product.ID),
 		r.client.Index.WithContext(ctx),
@@ -95,7 +111,7 @@ func (r *elasticSearchRepository) PutProduct(ctx context.Context, product Produc
 
 func (r *elasticSearchRepository) GetProductByID(ctx context.Context, id string) (*Product, error) {
 	res, err := r.client.Get(
-		"catalog",
+		indexName,
 		id,
 		r.client.Get.WithContext(ctx),
 	)
@@ -104,19 +120,30 @@ func (r *elasticSearchRepository) GetProductByID(ctx context.Context, id string)
 	}
 	defer res.Body.Close()
 
-	if res.StatusCode == 404 {
+	if res.StatusCode == http.StatusNotFound {
+		return nil, ErrNotFound
+	}
+	if res.IsError() {
+		return nil, fmt.Errorf("elasticsearch get error: %s", res.String())
+	}
+
+	// The Get API wraps the document: {"_id": ..., "found": ..., "_source": {...}}
+	var result struct {
+		Found  bool            `json:"found"`
+		Source productDocument `json:"_source"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+		return nil, err
+	}
+	if !result.Found {
 		return nil, ErrNotFound
 	}
 
-	p := productDocument{}
-	if err := json.NewDecoder(res.Body).Decode(&p); err != nil {
-		return nil, err
-	}
 	return &Product{
 		ID:          id,
-		Name:        p.Name,
-		Description: p.Description,
-		Price:       p.Price,
+		Name:        result.Source.Name,
+		Description: result.Source.Description,
+		Price:       result.Source.Price,
 	}, nil
 }
 
@@ -124,47 +151,8 @@ func (r *elasticSearchRepository) ListProducts(
 	ctx context.Context,
 	skip uint64,
 	take uint64,
-) ([]Product, error) {
-	res, err := r.client.Search(
-		r.client.Search.WithContext(ctx),
-		r.client.Search.WithIndex("catalog"),
-		r.client.Search.WithFrom(int(skip)),
-		r.client.Search.WithSize(int(take)),
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-
-	if res.IsError() {
-		return nil, fmt.Errorf("elasticsearch search error: %s", res.String())
-	}
-
-	var result struct {
-		Hits struct {
-			Hits []struct {
-				ID     string          `json:"_id"`
-				Source productDocument `json:"_source"`
-			} `json:"hits"`
-		} `json:"hits"`
-	}
-
-	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
-		return nil, err
-	}
-
-	products := make([]Product, 0, len(result.Hits.Hits))
-
-	for _, hit := range result.Hits.Hits {
-		products = append(products, Product{
-			ID:          hit.ID,
-			Name:        hit.Source.Name,
-			Description: hit.Source.Description,
-			Price:       hit.Source.Price,
-		})
-	}
-
-	return products, nil
+) ([]Product, uint64, error) {
+	return r.search(ctx, nil, skip, take)
 }
 
 func (r *elasticSearchRepository) ListProductsWithIDs(
@@ -184,7 +172,7 @@ func (r *elasticSearchRepository) ListProductsWithIDs(
 
 	res, err := r.client.Mget(
 		bytes.NewReader(body),
-		r.client.Mget.WithIndex("catalog"),
+		r.client.Mget.WithIndex(indexName),
 		r.client.Mget.WithContext(ctx),
 	)
 	if err != nil {
@@ -192,6 +180,9 @@ func (r *elasticSearchRepository) ListProductsWithIDs(
 	}
 	defer res.Body.Close()
 
+	if res.StatusCode == http.StatusNotFound {
+		return []Product{}, nil
+	}
 	if res.IsError() {
 		return nil, fmt.Errorf("elasticsearch mget error: %s", res.String())
 	}
@@ -236,53 +227,61 @@ func (r *elasticSearchRepository) SearchProducts(
 	query string,
 	skip uint64,
 	take uint64,
-) ([]Product, error) {
-
-	searchQuery := map[string]interface{}{
-		"query": map[string]interface{}{
-			"multi_match": map[string]interface{}{
-				"query":  query,
-				"fields": []string{"name", "description"},
-			},
+) ([]Product, uint64, error) {
+	return r.search(ctx, map[string]interface{}{
+		"multi_match": map[string]interface{}{
+			"query":  query,
+			"fields": []string{"name", "description"},
 		},
+	}, skip, take)
+}
+
+// search runs a paginated _search; a nil query matches all documents.
+// It returns the page of products and the total number of matching documents.
+func (r *elasticSearchRepository) search(
+	ctx context.Context,
+	query map[string]interface{},
+	skip uint64,
+	take uint64,
+) ([]Product, uint64, error) {
+	if query == nil {
+		query = map[string]interface{}{"match_all": map[string]interface{}{}}
 	}
 
-	body, err := json.Marshal(searchQuery)
+	body, err := json.Marshal(map[string]interface{}{
+		"query":            query,
+		"track_total_hits": true,
+	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	res, err := r.client.Search(
 		r.client.Search.WithBody(bytes.NewReader(body)),
 		r.client.Search.WithContext(ctx),
-		r.client.Search.WithIndex("catalog"),
+		r.client.Search.WithIndex(indexName),
 		r.client.Search.WithFrom(int(skip)),
 		r.client.Search.WithSize(int(take)),
 	)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer res.Body.Close()
 
+	// The index is created lazily on the first PutProduct, so a missing index means no products yet
+	if res.StatusCode == http.StatusNotFound {
+		return []Product{}, 0, nil
+	}
 	if res.IsError() {
-		return nil, fmt.Errorf("elasticsearch search error: %s", res.String())
+		return nil, 0, fmt.Errorf("elasticsearch search error: %s", res.String())
 	}
 
-	var result struct {
-		Hits struct {
-			Hits []struct {
-				ID     string          `json:"_id"`
-				Source productDocument `json:"_source"`
-			} `json:"hits"`
-		} `json:"hits"`
-	}
-
+	var result searchResult
 	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	products := make([]Product, 0, len(result.Hits.Hits))
-
 	for _, hit := range result.Hits.Hits {
 		products = append(products, Product{
 			ID:          hit.ID,
@@ -292,5 +291,5 @@ func (r *elasticSearchRepository) SearchProducts(
 		})
 	}
 
-	return products, nil
+	return products, result.Hits.Total.Value, nil
 }
