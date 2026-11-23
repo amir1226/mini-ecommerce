@@ -18,6 +18,9 @@ func NewClient(url string) (*Client, error) {
 	conn, err := grpc.NewClient(
 		url,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		// Skip the DNS TXT lookup for a service config: we don't use it, and inside
+		// Docker it is forwarded to the host DNS, adding seconds to the first call
+		grpc.WithDisableServiceConfig(),
 	)
 	if err != nil {
 		return nil, err
