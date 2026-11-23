@@ -39,7 +39,7 @@ func (c *Client) PostAccount(ctx context.Context, name string) (*Account, error)
 	if err != nil {
 		return nil, err
 	}
-	return &Account{ID: r.Account.Id, Name: r.Account.Name}, nil
+	return &Account{ID: r.GetAccount().GetId(), Name: r.GetAccount().GetName()}, nil
 }
 
 func (c *Client) GetAccount(ctx context.Context, id string) (*Account, error) {
@@ -50,7 +50,7 @@ func (c *Client) GetAccount(ctx context.Context, id string) (*Account, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Account{ID: r.Account.Id, Name: r.Account.Name}, nil
+	return &Account{ID: r.GetAccount().GetId(), Name: r.GetAccount().GetName()}, nil
 }
 
 func (c *Client) GetAccounts(ctx context.Context, skip uint32, take uint32) ([]*Account, error) {
@@ -66,7 +66,7 @@ func (c *Client) GetAccounts(ctx context.Context, skip uint32, take uint32) ([]*
 	}
 	accounts := make([]*Account, len(r.Accounts))
 	for i, a := range r.Accounts {
-		accounts[i] = &Account{ID: a.Account.Id, Name: a.Account.Name}
+		accounts[i] = &Account{ID: a.GetAccount().GetId(), Name: a.GetAccount().GetName()}
 	}
 	return accounts, nil
 }

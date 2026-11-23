@@ -11,7 +11,8 @@ import (
 )
 
 type Config struct {
-	DatabaseURL string `envconfig:"DATABASE_URL"`
+	DatabaseURL string `envconfig:"DATABASE_URL" required:"true"`
+	Port        int    `envconfig:"PORT" default:"50051"`
 }
 
 func main() {
@@ -27,6 +28,9 @@ func main() {
 		retry.Attempts(0),
 		retry.Delay(2*time.Second),
 		retry.Context(ctx),
+		retry.OnRetry(func(attempt uint, err error) {
+			log.Printf("Postgres connection failed. Attempt #%d: %v", attempt+1, err)
+		}),
 	).Do(func() error {
 		var err error
 		r, err = account.NewPostgresRepository(cfg.DatabaseURL)
@@ -36,8 +40,8 @@ func main() {
 		log.Fatalf("Failed to create repository: %v", err)
 	}
 	defer r.Close()
+
 	s := account.NewService(r)
-	port := 50051
-	log.Printf("Starting gRPC server on port %d...", port)
-	log.Fatal(account.ListenGRPC(s, port))
+	log.Printf("Starting gRPC server on port %d...", cfg.Port)
+	log.Fatal(account.ListenGRPC(s, cfg.Port))
 }

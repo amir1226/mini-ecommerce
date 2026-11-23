@@ -1,4 +1,4 @@
 CREATE TABLE IF NOT EXISTS accounts (
-    id SERIAL PRIMARY KEY,
-    name VARCHAR(24) NOT NULL,
+    id   UUID PRIMARY KEY,
+    name VARCHAR(24) NOT NULL
 );
