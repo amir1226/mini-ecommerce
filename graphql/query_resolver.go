@@ -10,6 +10,6 @@ func (r *queryResolver) Accounts(ctx context.Context, pagination *PaginationInpu
 	panic("not implemented")
 }
 
-func (r *queryResolver) Products(ctx context.Context, pagination *PaginationInput, id *string, category *string) ([]*Product, error) {
+func (r *queryResolver) Products(ctx context.Context, pagination *PaginationInput, query *string, id *string) ([]*Product, error) {
 	panic("not implemented")
 }

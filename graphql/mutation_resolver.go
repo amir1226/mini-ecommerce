@@ -3,7 +3,7 @@ package main
 import "context"
 
 type mutationResolver struct {
-	server interface{}
+	server *Server
 }
 
 func (r *mutationResolver) CreateAccount(ctx context.Context, input AccountInput) (*Account, error) {
