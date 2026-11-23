@@ -57,8 +57,11 @@ func (s *grpcServer) PostOrder(ctx context.Context, r *pb.PostOrderRequest) (*pb
 
 	// Verify the account exists
 	if _, err := s.accountClient.GetAccount(ctx, r.AccountId); err != nil {
+		if status.Code(err) == codes.NotFound {
+			return nil, status.Error(codes.NotFound, "account not found")
+		}
 		log.Printf("Error getting account: %v", err)
-		return nil, status.Error(codes.NotFound, "account not found")
+		return nil, status.Error(codes.Unavailable, "account service error")
 	}
 
 	// Fetch ordered products from the catalog
@@ -74,6 +77,9 @@ func (s *grpcServer) PostOrder(ctx context.Context, r *pb.PostOrderRequest) (*pb
 
 	quantities := make(map[string]uint32, len(r.Products))
 	for _, p := range r.Products {
+		if p.Quantity == 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "quantity for product %s must be greater than 0", p.ProductId)
+		}
 		quantities[p.ProductId] += p.Quantity
 	}
 
@@ -109,6 +115,10 @@ func (s *grpcServer) GetOrdersForAccount(ctx context.Context, r *pb.GetOrdersFor
 	if err != nil {
 		log.Printf("Error getting orders: %v", err)
 		return nil, err
+	}
+	if len(accountOrders) == 0 {
+		// Without IDs, catalog's GetProducts would list the whole catalog
+		return &pb.GetOrdersForAccountResponse{Orders: []*pb.Order{}}, nil
 	}
 
 	// Collect unique product IDs to enrich products with catalog data

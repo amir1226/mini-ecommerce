@@ -11,9 +11,10 @@ import (
 )
 
 type Config struct {
-	DatabaseURL string `envconfig:"DATABASE_URL"`
-	AccountURL  string `envconfig:"ACCOUNT_SERVICE_URL"`
-	CatalogURL  string `envconfig:"CATALOG_SERVICE_URL"`
+	DatabaseURL string `envconfig:"DATABASE_URL" required:"true"`
+	AccountURL  string `envconfig:"ACCOUNT_SERVICE_URL" required:"true"`
+	CatalogURL  string `envconfig:"CATALOG_SERVICE_URL" required:"true"`
+	Port        int    `envconfig:"PORT" default:"50053"`
 }
 
 func main() {
@@ -43,7 +44,6 @@ func main() {
 	defer r.Close()
 
 	s := order.NewService(r)
-	port := 50053
-	log.Printf("Starting gRPC server on port %d...", port)
-	log.Fatal(order.ListenGRPC(s, cfg.AccountURL, cfg.CatalogURL, port))
+	log.Printf("Starting gRPC server on port %d...", cfg.Port)
+	log.Fatal(order.ListenGRPC(s, cfg.AccountURL, cfg.CatalogURL, cfg.Port))
 }

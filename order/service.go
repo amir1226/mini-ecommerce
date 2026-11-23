@@ -56,5 +56,9 @@ func (s *orderService) PostOrder(ctx context.Context, accountID string, products
 }
 
 func (s *orderService) GetOrdersForAccount(ctx context.Context, accountID string) ([]Order, error) {
+	if _, err := uuid.Parse(accountID); err != nil {
+		// Not a valid UUID, so no orders can exist (and Postgres would reject the query)
+		return []Order{}, nil
+	}
 	return s.repository.GetOrdersForAccount(ctx, accountID)
 }
