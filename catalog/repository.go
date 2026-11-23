@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/elastic/go-elasticsearch/v8"
 )
@@ -70,9 +71,79 @@ func NewElasticSearchRepository(ctx context.Context, url string) (Repository, er
 		return nil, fmt.Errorf("elasticsearch returned an error: %s", res.String())
 	}
 
-	return &elasticSearchRepository{
+	r := &elasticSearchRepository{
 		client: client,
-	}, nil
+	}
+	if err := r.ensureIndex(ctx); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// indexDefinition configures text analysis for product search:
+//   - lowercase + asciifolding: "Audífonos", "audifonos" and "AUDÍFONOS" match each other
+//   - light_spanish stemmer: singular and plural match ("monitor" / "monitores")
+var indexDefinition = map[string]interface{}{
+	"settings": map[string]interface{}{
+		"analysis": map[string]interface{}{
+			"filter": map[string]interface{}{
+				"spanish_light_stemmer": map[string]interface{}{
+					"type":     "stemmer",
+					"language": "light_spanish",
+				},
+			},
+			"analyzer": map[string]interface{}{
+				"product_text": map[string]interface{}{
+					"type":      "custom",
+					"tokenizer": "standard",
+					"filter":    []string{"lowercase", "asciifolding", "spanish_light_stemmer"},
+				},
+			},
+		},
+	},
+	"mappings": map[string]interface{}{
+		"properties": map[string]interface{}{
+			"name":        map[string]interface{}{"type": "text", "analyzer": "product_text"},
+			"description": map[string]interface{}{"type": "text", "analyzer": "product_text"},
+			"price":       map[string]interface{}{"type": "double"},
+		},
+	},
+}
+
+// ensureIndex creates the catalog index with its mapping if it does not exist yet.
+// An existing index is left untouched (changing analyzers requires a reindex).
+func (r *elasticSearchRepository) ensureIndex(ctx context.Context) error {
+	res, err := r.client.Indices.Exists(
+		[]string{indexName},
+		r.client.Indices.Exists.WithContext(ctx),
+	)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		return nil
+	}
+
+	body, err := json.Marshal(indexDefinition)
+	if err != nil {
+		return err
+	}
+	res, err = r.client.Indices.Create(
+		indexName,
+		r.client.Indices.Create.WithBody(bytes.NewReader(body)),
+		r.client.Indices.Create.WithContext(ctx),
+	)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+
+	// Another instance may have created it in the meantime
+	if res.IsError() && !strings.Contains(res.String(), "resource_already_exists_exception") {
+		return fmt.Errorf("elasticsearch create index error: %s", res.String())
+	}
+	return nil
 }
 
 func (r *elasticSearchRepository) Close() error {
@@ -230,8 +301,15 @@ func (r *elasticSearchRepository) SearchProducts(
 ) ([]Product, uint64, error) {
 	return r.search(ctx, map[string]interface{}{
 		"multi_match": map[string]interface{}{
-			"query":  query,
-			"fields": []string{"name", "description"},
+			"query": query,
+			// Matches in the name weigh more than matches in the description
+			"fields": []string{"name^3", "description"},
+			// Tolerate typos: exact for 1-3 letters, 1 edit for 4-6 ("laptp" -> "laptop"),
+			// 2 edits from 7 letters on. Plain AUTO allows 2 edits at 6 letters, which is noisy
+			// ("tablet" matched "tarjeta").
+			"fuzziness": "AUTO:4,7",
+			// The first letter must match, which avoids noisy fuzzy matches
+			"prefix_length": 1,
 		},
 	}, skip, take)
 }
