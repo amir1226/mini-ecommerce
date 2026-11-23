@@ -1,0 +1,10 @@
+# Keep the build context small: only sources are needed
+.git
+.gitignore
+.dockerignore
+**/*.exe
+**/*.out
+vendor
+README.md
+docker-compose.yaml
+**/*.dockerfile

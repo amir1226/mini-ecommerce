@@ -5,10 +5,13 @@ WORKDIR /app
 RUN apk add --no-cache ca-certificates
 
 COPY go.mod go.sum ./
-COPY vendor ./vendor
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 COPY catalog ./catalog
 
-RUN go build -mod=vendor -o /app/bin/catalog ./catalog/cmd
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -o /app/bin/catalog ./catalog/cmd/catalog
 
 FROM alpine:3.23
 

@@ -1,10 +1,121 @@
-
+# Local development environment.
+# Credentials below are for local use only.
 
 services:
   account:
+    build:
+      context: .
+      dockerfile: ./account/app.dockerfile
+    depends_on:
+      account_db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://account:account@account_db:5432/account?sslmode=disable
+      PORT: 50051
+    ports:
+      - "50051:50051"
+    restart: on-failure
+
   catalog:
+    build:
+      context: .
+      dockerfile: ./catalog/app.dockerfile
+    depends_on:
+      catalog_db:
+        condition: service_healthy
+    environment:
+      ELASTICSEARCH_URL: http://catalog_db:9200
+      PORT: 50052
+    ports:
+      - "50052:50052"
+    restart: on-failure
+
   order:
+    build:
+      context: .
+      dockerfile: ./order/app.dockerfile
+    depends_on:
+      order_db:
+        condition: service_healthy
+      account:
+        condition: service_started
+      catalog:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://orders:orders@order_db:5432/orders?sslmode=disable
+      ACCOUNT_SERVICE_URL: account:50051
+      CATALOG_SERVICE_URL: catalog:50052
+      PORT: 50053
+    ports:
+      - "50053:50053"
+    restart: on-failure
+
   graphql:
+    build:
+      context: .
+      dockerfile: ./graphql/app.dockerfile
+    depends_on:
+      - account
+      - catalog
+      - order
+    environment:
+      ACCOUNT_SERVICE_URL: account:50051
+      CATALOG_SERVICE_URL: catalog:50052
+      ORDER_SERVICE_URL: order:50053
+    ports:
+      - "8080:8080"
+    restart: on-failure
+
   account_db:
+    build:
+      context: ./account
+      dockerfile: ./db.dockerfile
+    environment:
+      POSTGRES_DB: account
+      POSTGRES_USER: account
+      POSTGRES_PASSWORD: account
+    volumes:
+      - account_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U account -d account"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   catalog_db:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.7
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes:
+      - catalog_db_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
   order_db:
+    build:
+      context: ./order
+      dockerfile: ./db.dockerfile
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders
+    volumes:
+      - order_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders -d orders"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  account_db_data:
+  catalog_db_data:
+  order_db_data:

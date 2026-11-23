@@ -5,13 +5,16 @@ WORKDIR /app
 RUN apk add --no-cache ca-certificates
 
 COPY go.mod go.sum ./
-COPY vendor ./vendor
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 # order depends on the account and catalog gRPC clients
 COPY account ./account
 COPY catalog ./catalog
 COPY order ./order
 
-RUN go build -mod=vendor -o /app/bin/order ./order/cmd/order
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -o /app/bin/order ./order/cmd/order
 
 FROM alpine:3.23
 
