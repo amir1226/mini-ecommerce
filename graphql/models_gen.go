@@ -10,6 +10,15 @@ type AccountInput struct {
 	Name string `json:"name"`
 }
 
+type AccountPage struct {
+	Items []*Account `json:"items"`
+	// Total number of accounts
+	Total   int  `json:"total"`
+	Skip    int  `json:"skip"`
+	Take    int  `json:"take"`
+	HasMore bool `json:"hasMore"`
+}
+
 type Mutation struct {
 }
 
@@ -54,6 +63,15 @@ type ProductInput struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
 	Price       float64 `json:"price"`
+}
+
+type ProductPage struct {
+	Items []*Product `json:"items"`
+	// Total number of products matching the query
+	Total   int  `json:"total"`
+	Skip    int  `json:"skip"`
+	Take    int  `json:"take"`
+	HasMore bool `json:"hasMore"`
 }
 
 type Query struct {

@@ -76,7 +76,7 @@ func (c *Client) GetProducts(
 	query string,
 	skip uint64,
 	take uint64,
-) ([]Product, error) {
+) ([]Product, int, error) {
 	r, err := c.service.GetProducts(
 		ctx,
 		&pb.GetProductsRequest{
@@ -87,7 +87,7 @@ func (c *Client) GetProducts(
 		},
 	)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	products := make([]Product, len(r.Products))
@@ -99,5 +99,5 @@ func (c *Client) GetProducts(
 			Price:       p.GetProduct().GetPrice(),
 		}
 	}
-	return products, nil
+	return products, int(r.GetTotal()), nil
 }

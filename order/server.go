@@ -69,7 +69,7 @@ func (s *grpcServer) PostOrder(ctx context.Context, r *pb.PostOrderRequest) (*pb
 	for _, p := range r.Products {
 		productIDs = append(productIDs, p.ProductId)
 	}
-	catalogProducts, err := s.catalogClient.GetProducts(ctx, productIDs, "", 0, 0)
+	catalogProducts, _, err := s.catalogClient.GetProducts(ctx, productIDs, "", 0, 0)
 	if err != nil {
 		log.Printf("Error getting products: %v", err)
 		return nil, err
@@ -133,7 +133,7 @@ func (s *grpcServer) GetOrdersForAccount(ctx context.Context, r *pb.GetOrdersFor
 		}
 	}
 
-	catalogProducts, err := s.catalogClient.GetProducts(ctx, productIDs, "", 0, 0)
+	catalogProducts, _, err := s.catalogClient.GetProducts(ctx, productIDs, "", 0, 0)
 	if err != nil {
 		log.Printf("Error getting products: %v", err)
 		return nil, err

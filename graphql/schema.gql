@@ -59,7 +59,25 @@ type Mutation {
   createOrder(input: OrderInput!): Order
 }
 
+type AccountPage {
+  items: [Account!]!
+  "Total number of accounts"
+  total: Int!
+  skip: Int!
+  take: Int!
+  hasMore: Boolean!
+}
+
+type ProductPage {
+  items: [Product!]!
+  "Total number of products matching the query"
+  total: Int!
+  skip: Int!
+  take: Int!
+  hasMore: Boolean!
+}
+
 type Query {
-  accounts(pagination: PaginationInput, id: String): [Account!]!
-  products(pagination: PaginationInput, query: String, id: String): [Product!]!
+  accounts(pagination: PaginationInput, id: String): AccountPage!
+  products(pagination: PaginationInput, query: String, id: String): ProductPage!
 }

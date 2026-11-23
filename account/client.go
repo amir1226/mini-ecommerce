@@ -56,7 +56,7 @@ func (c *Client) GetAccount(ctx context.Context, id string) (*Account, error) {
 	return &Account{ID: r.GetAccount().GetId(), Name: r.GetAccount().GetName()}, nil
 }
 
-func (c *Client) GetAccounts(ctx context.Context, skip uint32, take uint32) ([]*Account, error) {
+func (c *Client) GetAccounts(ctx context.Context, skip uint32, take uint32) ([]*Account, int, error) {
 	r, err := c.service.GetAccounts(
 		ctx,
 		&pb.GetAccountsRequest{
@@ -65,11 +65,11 @@ func (c *Client) GetAccounts(ctx context.Context, skip uint32, take uint32) ([]*
 		},
 	)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	accounts := make([]*Account, len(r.Accounts))
 	for i, a := range r.Accounts {
 		accounts[i] = &Account{ID: a.GetAccount().GetId(), Name: a.GetAccount().GetName()}
 	}
-	return accounts, nil
+	return accounts, int(r.GetTotal()), nil
 }
