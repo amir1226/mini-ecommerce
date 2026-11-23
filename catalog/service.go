@@ -8,9 +8,17 @@ import (
 	"github.com/google/uuid"
 )
 
+// Price limits: prices are handled in cents, and orders store totals as NUMERIC(12,2)
+const (
+	MinPrice = 0.01
+	MaxPrice = 1_000_000_000
+)
+
 var (
 	ErrInvalidName  = errors.New("product name is required")
-	ErrInvalidPrice = errors.New("product price must be greater than 0")
+	ErrInvalidPrice = errors.New("product price must be between 0.01 and 1000000000")
+	// Elasticsearch refuses pages beyond its max_result_window (10000 by default)
+	ErrPaginationTooDeep = errors.New("skip + take must not exceed 10000")
 )
 
 type Service interface {
@@ -43,7 +51,8 @@ func (s *catalogService) PostProduct(ctx context.Context, name string, descripti
 	if name == "" {
 		return nil, ErrInvalidName
 	}
-	if price <= 0 {
+	// Written as a negated range so that NaN (which compares false with everything) is rejected too
+	if !(price >= MinPrice && price <= MaxPrice) {
 		return nil, ErrInvalidPrice
 	}
 
@@ -64,7 +73,11 @@ func (s *catalogService) GetProduct(ctx context.Context, id string) (*Product, e
 }
 
 func (s *catalogService) GetProducts(ctx context.Context, skip uint64, take uint64) ([]Product, uint64, error) {
-	return s.repository.ListProducts(ctx, skip, normalizeTake(take))
+	take = normalizeTake(take)
+	if err := checkResultWindow(skip, take); err != nil {
+		return nil, 0, err
+	}
+	return s.repository.ListProducts(ctx, skip, take)
 }
 
 func (s *catalogService) GetProductsWithIDs(ctx context.Context, ids []string) ([]Product, error) {
@@ -72,7 +85,11 @@ func (s *catalogService) GetProductsWithIDs(ctx context.Context, ids []string) (
 }
 
 func (s *catalogService) SearchProducts(ctx context.Context, query string, skip uint64, take uint64) ([]Product, uint64, error) {
-	return s.repository.SearchProducts(ctx, query, skip, normalizeTake(take))
+	take = normalizeTake(take)
+	if err := checkResultWindow(skip, take); err != nil {
+		return nil, 0, err
+	}
+	return s.repository.SearchProducts(ctx, query, skip, take)
 }
 
 // normalizeTake enforces a default and maximum page size of 100
@@ -81,4 +98,15 @@ func normalizeTake(take uint64) uint64 {
 		return 100
 	}
 	return take
+}
+
+// maxResultWindow matches Elasticsearch's default index.max_result_window
+const maxResultWindow = 10000
+
+func checkResultWindow(skip uint64, take uint64) error {
+	// Written as a subtraction so that a huge skip cannot overflow skip + take
+	if skip > maxResultWindow-take {
+		return ErrPaginationTooDeep
+	}
+	return nil
 }

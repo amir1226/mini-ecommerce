@@ -90,7 +90,7 @@ func toStatus(msg string, err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, ErrInvalidName), errors.Is(err, ErrInvalidPrice):
+	case errors.Is(err, ErrInvalidName), errors.Is(err, ErrInvalidPrice), errors.Is(err, ErrPaginationTooDeep):
 		return status.Error(codes.InvalidArgument, err.Error())
 	default:
 		log.Printf("%s: %v", msg, err)

@@ -12,7 +12,8 @@ import (
 	"github.com/elastic/go-elasticsearch/v8"
 )
 
-const indexName = "catalog"
+// defaultIndexName is the Elasticsearch index used by the service
+const defaultIndexName = "catalog"
 
 var (
 	ErrNotFound = errors.New("entity not found")
@@ -29,6 +30,7 @@ type Repository interface {
 
 type elasticSearchRepository struct {
 	client *elasticsearch.Client
+	index  string
 }
 
 type productDocument struct {
@@ -51,6 +53,11 @@ type searchResult struct {
 }
 
 func NewElasticSearchRepository(ctx context.Context, url string) (Repository, error) {
+	return newElasticSearchRepository(ctx, url, defaultIndexName)
+}
+
+// newElasticSearchRepository allows using another index (integration tests use one per test)
+func newElasticSearchRepository(ctx context.Context, url string, index string) (*elasticSearchRepository, error) {
 	client, err := elasticsearch.NewClient(elasticsearch.Config{
 		Addresses: []string{url},
 	})
@@ -73,6 +80,7 @@ func NewElasticSearchRepository(ctx context.Context, url string) (Repository, er
 
 	r := &elasticSearchRepository{
 		client: client,
+		index:  index,
 	}
 	if err := r.ensureIndex(ctx); err != nil {
 		return nil, err
@@ -114,7 +122,7 @@ var indexDefinition = map[string]interface{}{
 // An existing index is left untouched (changing analyzers requires a reindex).
 func (r *elasticSearchRepository) ensureIndex(ctx context.Context) error {
 	res, err := r.client.Indices.Exists(
-		[]string{indexName},
+		[]string{r.index},
 		r.client.Indices.Exists.WithContext(ctx),
 	)
 	if err != nil {
@@ -130,7 +138,7 @@ func (r *elasticSearchRepository) ensureIndex(ctx context.Context) error {
 		return err
 	}
 	res, err = r.client.Indices.Create(
-		indexName,
+		r.index,
 		r.client.Indices.Create.WithBody(bytes.NewReader(body)),
 		r.client.Indices.Create.WithContext(ctx),
 	)
@@ -163,7 +171,7 @@ func (r *elasticSearchRepository) PutProduct(ctx context.Context, product Produc
 	}
 
 	res, err := r.client.Index(
-		indexName,
+		r.index,
 		bytes.NewReader(body),
 		r.client.Index.WithDocumentID(product.ID),
 		r.client.Index.WithContext(ctx),
@@ -182,7 +190,7 @@ func (r *elasticSearchRepository) PutProduct(ctx context.Context, product Produc
 
 func (r *elasticSearchRepository) GetProductByID(ctx context.Context, id string) (*Product, error) {
 	res, err := r.client.Get(
-		indexName,
+		r.index,
 		id,
 		r.client.Get.WithContext(ctx),
 	)
@@ -234,6 +242,9 @@ func (r *elasticSearchRepository) ListProductsWithIDs(
 		return []Product{}, nil
 	}
 
+	// mget returns one document per requested id, so repeated ids would repeat products
+	ids = uniqueStrings(ids)
+
 	body, err := json.Marshal(map[string][]string{
 		"ids": ids,
 	})
@@ -243,7 +254,7 @@ func (r *elasticSearchRepository) ListProductsWithIDs(
 
 	res, err := r.client.Mget(
 		bytes.NewReader(body),
-		r.client.Mget.WithIndex(indexName),
+		r.client.Mget.WithIndex(r.index),
 		r.client.Mget.WithContext(ctx),
 	)
 	if err != nil {
@@ -337,7 +348,7 @@ func (r *elasticSearchRepository) search(
 	res, err := r.client.Search(
 		r.client.Search.WithBody(bytes.NewReader(body)),
 		r.client.Search.WithContext(ctx),
-		r.client.Search.WithIndex(indexName),
+		r.client.Search.WithIndex(r.index),
 		r.client.Search.WithFrom(int(skip)),
 		r.client.Search.WithSize(int(take)),
 	)
@@ -370,4 +381,17 @@ func (r *elasticSearchRepository) search(
 	}
 
 	return products, result.Hits.Total.Value, nil
+}
+
+// uniqueStrings removes repeated values, keeping the first occurrence order
+func uniqueStrings(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
 }
