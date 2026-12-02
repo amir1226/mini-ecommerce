@@ -130,15 +130,25 @@ Unit tests need nothing else running:
 go test ./...
 ```
 
-Integration tests run against the real Postgres and Elasticsearch of the compose
-stack (published on `127.0.0.1:5433`, `5434` and `9200`). Each test creates its own
-temporary database or index and removes it afterwards, so existing data is not touched.
-They are skipped when the databases are not reachable.
+Integration tests run against a real Postgres and Elasticsearch, expected on
+`127.0.0.1:5433` (account), `5434` (order) and `9200` (catalog). Each test creates its
+own temporary database or index and removes it afterwards, so existing data is not touched.
 
-```sh
-docker compose up -d account_db order_db catalog_db
-go test -tags integration ./...
-```
+- **Locally** the databases come from the compose stack. Tests are **skipped** when they
+  are not reachable, so `go test -tags integration ./...` does not break with the stack down.
+
+  ```sh
+  docker compose up -d account_db order_db catalog_db
+  go test -tags integration ./...
+  ```
+
+- **In CI** the `integration` job starts the same databases as service containers on the
+  same ports, and sets `REQUIRE_INTEGRATION_DBS=1`: an unreachable database **fails** the
+  tests instead of skipping them, so the job cannot pass without running them. Set it
+  locally too to get the same behavior.
+
+The URLs can be overridden with `TEST_ACCOUNT_DATABASE_URL`, `TEST_ORDER_DATABASE_URL`
+and `TEST_ELASTICSEARCH_URL`.
 
 | Level       | What it covers |
 |-------------|----------------|
