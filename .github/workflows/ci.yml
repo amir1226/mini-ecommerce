@@ -47,10 +47,13 @@ jobs:
         working-directory: graphql
         run: |
           go tool gqlgen generate
-          if [ -n "$(git status --porcelain)" ]; then
+          # Only source files count: gqlgen also compiles the gateway while validating
+          # and leaves a binary behind, which is not part of the generated code
+          changes=$(git status --porcelain -- '*.go' ':(top)go.mod' ':(top)go.sum')
+          if [ -n "$changes" ]; then
             echo "::error::Generated GraphQL code is outdated. Run 'go tool gqlgen generate' in graphql/ and commit the result."
-            git status --porcelain
-            git diff
+            echo "$changes"
+            git diff -- '*.go' ':(top)go.mod' ':(top)go.sum'
             exit 1
           fi
 

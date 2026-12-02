@@ -2,3 +2,11 @@
 *.out
 vendor/
 .env
+
+# Binaries built inside the source tree (Linux/macOS have no .exe extension).
+# gqlgen generate also compiles the gateway and leaves graphql/graphql behind.
+/graphql/graphql
+/account/cmd/account/account
+/catalog/cmd/catalog/catalog
+/order/cmd/order/order
+/scripts/seed/seed
