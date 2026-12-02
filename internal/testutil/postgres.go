@@ -21,6 +21,20 @@ func Env(key, def string) string {
 	return def
 }
 
+// requireDBsEnv makes unreachable databases a test failure instead of a skip.
+// CI sets it, so that a database that failed to start cannot turn the
+// integration job green without running any test.
+const requireDBsEnv = "REQUIRE_INTEGRATION_DBS"
+
+// unreachable skips the test, or fails it when REQUIRE_INTEGRATION_DBS is set
+func unreachable(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv(requireDBsEnv) != "" {
+		t.Fatalf(format+" ("+requireDBsEnv+" is set)", args...)
+	}
+	t.Skipf(format, args...)
+}
+
 // RandomSuffix returns a short random hex string for unique test resource names
 func RandomSuffix(t *testing.T) string {
 	t.Helper()
@@ -35,8 +49,9 @@ func RandomSuffix(t *testing.T) string {
 // schema file and returns the URL of the new database. The database is dropped
 // when the test ends, so tests never touch existing data.
 //
-// The test is skipped if the server is not reachable, so that integration tests
-// can run with "go test -tags integration ./..." only when the stack is up.
+// The test is skipped if the server is not reachable (failed if
+// REQUIRE_INTEGRATION_DBS is set), so that "go test -tags integration ./..."
+// does not break when the stack is down.
 func TempPostgresDB(t *testing.T, baseURL string, schemaFile string) string {
 	t.Helper()
 
@@ -46,7 +61,7 @@ func TempPostgresDB(t *testing.T, baseURL string, schemaFile string) string {
 	}
 	if err := admin.Ping(); err != nil {
 		admin.Close()
-		t.Skipf("Postgres not reachable at %s (start it with docker compose up -d): %v", redact(baseURL), err)
+		unreachable(t, "Postgres not reachable at %s (start it with docker compose up -d): %v", redact(baseURL), err)
 	}
 
 	name := "test_" + RandomSuffix(t)

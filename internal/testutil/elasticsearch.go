@@ -7,14 +7,15 @@ import (
 )
 
 // TempElasticsearchIndex returns a unique index name and deletes that index when
-// the test ends. The test is skipped if Elasticsearch is not reachable.
+// the test ends. The test is skipped if Elasticsearch is not reachable (failed if
+// REQUIRE_INTEGRATION_DBS is set).
 func TempElasticsearchIndex(t *testing.T, esURL string) string {
 	t.Helper()
 
 	client := &http.Client{Timeout: 5 * time.Second}
 	res, err := client.Get(esURL)
 	if err != nil {
-		t.Skipf("Elasticsearch not reachable at %s (start it with docker compose up -d): %v", esURL, err)
+		unreachable(t, "Elasticsearch not reachable at %s (start it with docker compose up -d): %v", esURL, err)
 	}
 	res.Body.Close()
 

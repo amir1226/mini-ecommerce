@@ -40,7 +40,7 @@ func NewService(repo Repository) Service {
 
 func (s *orderService) PostOrder(ctx context.Context, accountID string, products []OrderedProduct) (*Order, error) {
 	o := &Order{
-		ID:        uuid.Must(uuid.NewV7()).String(),
+		ID: uuid.Must(uuid.NewV7()).String(),
 		// Postgres TIMESTAMPTZ keeps microseconds (and rounds); truncating here makes the
 		// returned order identical to the one read back from the database
 		CreatedAt: time.Now().UTC().Truncate(time.Microsecond),
