@@ -1,0 +1,230 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# Only one run per branch/PR: a new push cancels the run in progress
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # The default cache key hashes go.mod only; go.sum changes with every dependency update
+          cache-dependency-path: go.sum
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files are not formatted (run gofmt -w):"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      # Integration tests only compile with the tag, so vet them separately
+      - name: go vet (integration tests)
+        run: go vet -tags integration ./...
+
+      - name: GraphQL generated code is up to date
+        working-directory: graphql
+        run: |
+          go tool gqlgen generate
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Generated GraphQL code is outdated. Run 'go tool gqlgen generate' in graphql/ and commit the result."
+            git status --porcelain
+            git diff
+            exit 1
+          fi
+
+  unit:
+    name: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # The default cache key hashes go.mod only; go.sum changes with every dependency update
+          cache-dependency-path: go.sum
+
+      - name: Unit tests
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
+
+      # Business logic, gRPC and GraphQL layers (repositories are checked by the integration job)
+      - name: Coverage (unit layer)
+        run: bash scripts/check-coverage.sh unit coverage.out
+
+  integration:
+    name: integration
+    runs-on: ubuntu-latest
+    # Same databases and ports as docker-compose.yaml, which are the defaults of the tests
+    services:
+      account_db:
+        image: postgres:15.3-alpine
+        env:
+          POSTGRES_DB: account
+          POSTGRES_USER: account
+          POSTGRES_PASSWORD: account
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U account -d account"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      order_db:
+        image: postgres:15.3-alpine
+        env:
+          POSTGRES_DB: orders
+          POSTGRES_USER: orders
+          POSTGRES_PASSWORD: orders
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U orders -d orders"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      catalog_db:
+        image: docker.elastic.co/elasticsearch/elasticsearch:8.19.7
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: "false"
+          ES_JAVA_OPTS: -Xms512m -Xmx512m
+        ports:
+          - 9200:9200
+        options: >-
+          --health-cmd "curl -fs http://localhost:9200/_cluster/health?wait_for_status=yellow"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      # Fail instead of skipping if a database is not reachable
+      REQUIRE_INTEGRATION_DBS: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          # The default cache key hashes go.mod only; go.sum changes with every dependency update
+          cache-dependency-path: go.sum
+
+      - name: Integration tests
+        run: go test -tags integration -count=1 -coverprofile=coverage.out ./...
+
+      # Repositories only: they can only be exercised against real databases
+      - name: Coverage (integration layer)
+        run: bash scripts/check-coverage.sh integration coverage.out
+
+  # Every folder with an app.dockerfile is a service. Discovering them here means a
+  # new service is built (and later deployed) without editing this workflow.
+  discover:
+    name: discover services
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.find.outputs.services }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Find services
+        id: find
+        run: |
+          services=$(find . -mindepth 2 -maxdepth 2 -name app.dockerfile -printf '%h\n' \
+            | sed 's|^\./||' | sort | jq -R . | jq -sc .)
+          if [ "$services" = "[]" ]; then
+            echo "::error::No */app.dockerfile found"
+            exit 1
+          fi
+          echo "Services: $services"
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+
+  docker-build:
+    name: docker (${{ matrix.service }})
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.discover.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+        id: buildx
+
+      # The Dockerfiles use RUN --mount=type=cache for the Go module and build caches.
+      # BuildKit does not store cache mounts in the gha layer cache, so without this
+      # every change to Go code recompiles all dependencies (Elasticsearch client
+      # included) from scratch. actions/cache keeps the mount contents between runs
+      # and buildkit-cache-dance injects them into / extracts them from the builder.
+      - name: Restore Go caches for Docker builds
+        uses: actions/cache@v6
+        id: go-docker-cache
+        with:
+          path: |
+            go-mod-cache
+            go-build-cache
+          # One key per commit, so the updated build cache is saved after every run;
+          # restore-keys falls back to the most recent cache of the same service
+          key: go-docker-${{ matrix.service }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-docker-${{ matrix.service }}-${{ hashFiles('go.sum') }}-
+            go-docker-${{ matrix.service }}-
+
+      - name: Inject Go caches into BuildKit
+        # Third-party action pinned to the commit of v3.4.0 (a tag can be moved)
+        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          # Keys are directories on the runner; values are the mount targets in the Dockerfiles
+          # (mounts without an explicit id are identified by their target)
+          cache-map: |
+            {
+              "go-mod-cache": "/go/pkg/mod",
+              "go-build-cache": "/root/.cache/go-build"
+            }
+          skip-extraction: ${{ steps.go-docker-cache.outputs.cache-hit }}
+
+      - name: Build ${{ matrix.service }} image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./${{ matrix.service }}/app.dockerfile
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # Single, stable check to mark as required in the branch ruleset: the matrix job
+  # names change whenever a service is added ("docker (payment)"), this one does not
+  docker:
+    name: docker
+    needs: [discover, docker-build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All images built
+        run: |
+          if [ "${{ needs.discover.result }}" != "success" ] || [ "${{ needs.docker-build.result }}" != "success" ]; then
+            echo "::error::discover: ${{ needs.discover.result }}, docker-build: ${{ needs.docker-build.result }}"
+            exit 1
+          fi

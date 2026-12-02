@@ -147,6 +147,40 @@ go test -tags integration ./...
 | Gateway     | Real GraphQL queries and mutations against the gateway, with fake account, catalog and order servers |
 | Integration | Repositories against Postgres and Elasticsearch: constraints, transactions, search analyzer, pagination |
 
+### Coverage
+
+CI checks coverage per layer with `scripts/check-coverage.sh`, excluding generated code
+(`pb/`, `generated.go`, `models_gen.go`), `cmd/`, `scripts/` and test helpers:
+
+| Layer       | Files                              | Measured by       | Minimum (total / per package) |
+|-------------|------------------------------------|-------------------|-------------------------------|
+| unit        | everything except repositories     | unit tests        | 75% / 60%                     |
+| integration | `*repository*.go`, `repository/`  | integration tests | 75% / 60%                     |
+
+Run the same check locally:
+
+```sh
+go test -coverprofile=unit.out ./... && bash scripts/check-coverage.sh unit unit.out
+go test -tags integration -coverprofile=int.out ./... && bash scripts/check-coverage.sh integration int.out
+```
+
+Thresholds can be overridden with `MIN_TOTAL` and `MIN_PACKAGE`.
+
+## Adding a service
+
+CI picks up a new service automatically as long as it follows the conventions:
+
+- [ ] Its folder has an `app.dockerfile`: the CI `docker` job discovers services from it.
+- [ ] Database access lives in `repository.go` (or `*repository*.go`, or a `repository/` folder),
+      so it is measured by the integration layer.
+- [ ] Unit tests cover at least 60% of its non-repository code, and integration tests 60% of its repository.
+
+What still has to be added by hand:
+
+- [ ] Its service (and database) in `docker-compose.yaml`.
+- [ ] Its database as a service container in the `integration` job of `.github/workflows/ci.yml`,
+      otherwise its integration tests fail in CI.
+
 ## Code generation
 
 gRPC code — run inside each service directory (`account/`, `catalog/`, `order/`):
