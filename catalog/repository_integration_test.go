@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func put(t *testing.T, r *elasticSearchRepository, products ...Product) {
 }
 
 func product(name, description string, price float64) Product {
-	return Product{ID: uuid.NewString(), Name: name, Description: description, Price: price}
+	return Product{ID: uuid.NewString(), Name: name, Description: description, Price: price, Images: []Image{}}
 }
 
 func names(products []Product) []string {
@@ -124,7 +125,7 @@ func TestPutAndGetProduct(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if *got != p {
+		if !reflect.DeepEqual(*got, p) {
 			t.Errorf("got %+v, want %+v", *got, p)
 		}
 	})

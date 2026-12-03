@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/amir1226/mini-ecommerce/catalog"
 	"github.com/amir1226/mini-ecommerce/order"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -24,7 +25,7 @@ func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 func grpcError(op string, err error) error {
 	st := status.Convert(err)
 	switch st.Code() {
-	case codes.InvalidArgument, codes.NotFound:
+	case codes.InvalidArgument, codes.NotFound, codes.FailedPrecondition:
 		return errors.New(st.Message())
 	default:
 		log.Printf("%s: %v", op, err)
@@ -75,5 +76,19 @@ func toGraphQLOrder(o order.Order) *Order {
 		CreatedAt:  o.CreatedAt,
 		TotalPrice: o.TotalPrice,
 		Products:   products,
+	}
+}
+
+func toGraphQLProduct(p catalog.Product) *Product {
+	images := make([]*ProductImage, 0, len(p.Images))
+	for _, img := range p.Images {
+		images = append(images, &ProductImage{Key: img.Key, URL: img.URL})
+	}
+	return &Product{
+		ID:          p.ID,
+		Name:        p.Name,
+		Description: p.Description,
+		Price:       p.Price,
+		Images:      images,
 	}
 }

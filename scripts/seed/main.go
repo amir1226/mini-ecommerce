@@ -1,16 +1,20 @@
-// Command seed populates the databases with sample accounts, products and orders
-// through the GraphQL gateway.
+// Command seed populates the databases with sample accounts, products (with a
+// generated image each) and orders through the GraphQL gateway.
 //
-// Usage (with the stack running):
+// It only seeds empty databases, so running it again creates no duplicates.
+// When there is data already, it replaces product images whose files are
+// missing (the local S3 emulator loses its files when it restarts).
+//
+// docker compose runs it on every startup (the seed service). By hand, with the
+// stack running:
 //
 //	go run ./scripts/seed
-//	go run ./scripts/seed -url http://localhost:8080/graphql
+//	go run ./scripts/seed -force    # seed again even if there is data
 package main
 
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -73,6 +77,9 @@ type gqlResponse struct {
 type client struct {
 	url  string
 	http *http.Client
+	// s3URL replaces scheme and host of upload forms and image URLs, which point
+	// to where the browser reaches S3 (localhost:9000) and not where this runs
+	s3URL string
 }
 
 func (c *client) do(query string, variables map[string]any, out any) error {
@@ -96,12 +103,12 @@ func (c *client) do(query string, variables map[string]any, out any) error {
 	return json.Unmarshal(r.Data, out)
 }
 
-func main() {
-	url := flag.String("url", "http://localhost:8080/graphql", "GraphQL endpoint")
-	flag.Parse()
+// searchRefreshWait gives Elasticsearch time to make new products searchable
+// (it refreshes every second) before orders look them up by id
+const searchRefreshWait = 2 * time.Second
 
-	c := &client{url: *url, http: &http.Client{Timeout: 10 * time.Second}}
-
+// seedAll creates every sample account, product and order
+func seedAll(c *client, withImages bool) {
 	accountIDs := make([]string, len(accounts))
 	for i, name := range accounts {
 		var out struct {
@@ -137,11 +144,15 @@ func main() {
 			log.Fatalf("creating product %q: %v", p.Name, err)
 		}
 		productIDs[i] = out.CreateProduct.ID
+		if withImages {
+			if err := c.uploadImage(productIDs[i], i); err != nil {
+				log.Fatalf("adding image to product %q: %v", p.Name, err)
+			}
+		}
 		fmt.Printf("product  %s  %s\n", productIDs[i], p.Name)
 	}
 
-	// Elasticsearch makes new documents searchable after a refresh (~1s)
-	time.Sleep(2 * time.Second)
+	time.Sleep(searchRefreshWait)
 
 	for accIdx := range accounts {
 		for _, items := range orders[accIdx] {

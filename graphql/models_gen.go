@@ -19,6 +19,30 @@ type AccountPage struct {
 	HasMore bool `json:"hasMore"`
 }
 
+type FormField struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// A presigned upload form: send a multipart/form-data POST to url with every field
+// (in any order) followed by the file in a field named "file", then call
+// confirmProductImageUpload with the key.
+type ImageUpload struct {
+	URL    string       `json:"url"`
+	Fields []*FormField `json:"fields"`
+	Key    string       `json:"key"`
+	// Maximum file size in bytes
+	MaxBytes int `json:"maxBytes"`
+	// The form is not accepted after this time
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+type ImageUploadInput struct {
+	ProductID string `json:"productId"`
+	// image/jpeg, image/png or image/webp
+	ContentType string `json:"contentType"`
+}
+
 type Mutation struct {
 }
 
@@ -53,10 +77,22 @@ type PaginationInput struct {
 }
 
 type Product struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	Description string  `json:"description"`
-	Price       float64 `json:"price"`
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Price       float64         `json:"price"`
+	Images      []*ProductImage `json:"images"`
+}
+
+type ProductImage struct {
+	// Identifies the image in removeProductImage
+	Key string `json:"key"`
+	URL string `json:"url"`
+}
+
+type ProductImageInput struct {
+	ProductID string `json:"productId"`
+	Key       string `json:"key"`
 }
 
 type ProductInput struct {

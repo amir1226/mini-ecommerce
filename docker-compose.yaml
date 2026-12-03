@@ -23,9 +23,21 @@ services:
     depends_on:
       catalog_db:
         condition: service_healthy
+      s3:
+        condition: service_healthy
     environment:
       ELASTICSEARCH_URL: http://catalog_db:9200
       PORT: 50052
+      S3_BUCKET: product-images
+      S3_ENDPOINT: http://s3:9000
+      # Upload forms and image URLs are used by the browser, outside Docker
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      S3_CREATE_BUCKET: "true"
+      # Frontend dev server
+      S3_CORS_ORIGINS: http://localhost:5173
+      # The emulator runs with --auth off: any credentials are accepted
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
     ports:
       - "50052:50052"
     restart: on-failure
@@ -66,6 +78,27 @@ services:
       - "8080:8080"
     restart: on-failure
 
+  # Runs on every startup and exits: seeds empty databases, otherwise replaces
+  # product images whose files were lost by an s3-emulator restart.
+  # Skip it with SEED=false docker compose up -d. Output: docker compose logs seed
+  seed:
+    build:
+      context: .
+      dockerfile: ./scripts/seed/seed.dockerfile
+    depends_on:
+      graphql:
+        condition: service_started
+      s3:
+        condition: service_healthy
+    environment:
+      GRAPHQL_URL: http://graphql:8080/graphql
+      # Upload forms and image URLs point to localhost:9000, which is the browser's view
+      S3_URL: http://s3:9000
+      # The gateway and the services behind it may still be starting
+      SEED_WAIT: 3m
+      SEED: ${SEED:-true}
+    restart: "no"
+
   account_db:
     build:
       context: ./account
@@ -99,6 +132,38 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health || exit 1"]
       interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Local S3 for product images: the AWS Emulator behind a plain HTTP proxy
+  # (see infra/s3). Data is kept in memory only: restarting s3-emulator deletes
+  # the images, while the products in Elasticsearch still reference them.
+  s3-emulator:
+    build:
+      context: ./infra/s3
+      dockerfile: ./emulator.dockerfile
+    healthcheck:
+      test: ["CMD-SHELL", "curl -kfs https://localhost:9297/__admin/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 1g
+    restart: unless-stopped
+
+  s3:
+    image: nginx:1.29-alpine
+    depends_on:
+      s3-emulator:
+        condition: service_healthy
+    volumes:
+      - ./infra/s3/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      # The browser uploads and downloads images directly from here
+      - "127.0.0.1:9000:9000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:9000/__admin/health || exit 1"]
+      interval: 5s
       timeout: 5s
       retries: 20
     restart: unless-stopped

@@ -76,12 +76,47 @@ func (s *grpcServer) GetProducts(ctx context.Context, req *pb.GetProductsRequest
 	}, nil
 }
 
+func (s *grpcServer) RequestImageUpload(ctx context.Context, req *pb.RequestImageUploadRequest) (*pb.RequestImageUploadResponse, error) {
+	form, err := s.service.RequestImageUpload(ctx, req.GetProductId(), req.GetContentType())
+	if err != nil {
+		return nil, toStatus("Error requesting image upload", err)
+	}
+	return &pb.RequestImageUploadResponse{
+		Url:       form.URL,
+		Fields:    form.Fields,
+		Key:       form.Key,
+		MaxBytes:  form.MaxBytes,
+		ExpiresAt: form.ExpiresAt.Unix(),
+	}, nil
+}
+
+func (s *grpcServer) ConfirmImageUpload(ctx context.Context, req *pb.ConfirmImageUploadRequest) (*pb.ConfirmImageUploadResponse, error) {
+	p, err := s.service.ConfirmImageUpload(ctx, req.GetProductId(), req.GetKey())
+	if err != nil {
+		return nil, toStatus("Error confirming image upload", err)
+	}
+	return &pb.ConfirmImageUploadResponse{Product: toProtoProduct(*p)}, nil
+}
+
+func (s *grpcServer) RemoveProductImage(ctx context.Context, req *pb.RemoveProductImageRequest) (*pb.RemoveProductImageResponse, error) {
+	p, err := s.service.RemoveProductImage(ctx, req.GetProductId(), req.GetKey())
+	if err != nil {
+		return nil, toStatus("Error removing product image", err)
+	}
+	return &pb.RemoveProductImageResponse{Product: toProtoProduct(*p)}, nil
+}
+
 func toProtoProduct(p Product) *pb.Product {
+	images := make([]*pb.Image, len(p.Images))
+	for i, img := range p.Images {
+		images[i] = &pb.Image{Key: img.Key, Url: img.URL}
+	}
 	return &pb.Product{
 		Id:          p.ID,
 		Name:        p.Name,
 		Description: p.Description,
 		Price:       p.Price,
+		Images:      images,
 	}
 }
 
@@ -90,8 +125,13 @@ func toStatus(msg string, err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, ErrInvalidName), errors.Is(err, ErrInvalidPrice), errors.Is(err, ErrPaginationTooDeep):
+	case errors.Is(err, ErrUploadNotFound), errors.Is(err, ErrImageNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, ErrInvalidName), errors.Is(err, ErrInvalidPrice), errors.Is(err, ErrPaginationTooDeep),
+		errors.Is(err, ErrUnsupportedImageType), errors.Is(err, ErrInvalidUploadKey), errors.Is(err, ErrInvalidImage):
 		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, ErrTooManyImages):
+		return status.Error(codes.FailedPrecondition, err.Error())
 	default:
 		log.Printf("%s: %v", msg, err)
 		return status.Error(codes.Internal, "internal error")

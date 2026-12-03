@@ -11,6 +11,33 @@ type Product {
   name: String!
   description: String!
   price: Float!
+  images: [ProductImage!]!
+}
+
+type ProductImage {
+  "Identifies the image in removeProductImage"
+  key: String!
+  url: String!
+}
+
+"""
+A presigned upload form: send a multipart/form-data POST to url with every field
+(in any order) followed by the file in a field named "file", then call
+confirmProductImageUpload with the key.
+"""
+type ImageUpload {
+  url: String!
+  fields: [FormField!]!
+  key: String!
+  "Maximum file size in bytes"
+  maxBytes: Int!
+  "The form is not accepted after this time"
+  expiresAt: Time!
+}
+
+type FormField {
+  name: String!
+  value: String!
 }
 
 type Order {
@@ -43,6 +70,17 @@ input ProductInput {
   price: Float!
 }
 
+input ImageUploadInput {
+  productId: String!
+  "image/jpeg, image/png or image/webp"
+  contentType: String!
+}
+
+input ProductImageInput {
+  productId: String!
+  key: String!
+}
+
 input OrderProductInput {
   id: String!
   quantity: Int!
@@ -57,6 +95,12 @@ type Mutation {
   createAccount(input: AccountInput!): Account
   createProduct(input: ProductInput!): Product
   createOrder(input: OrderInput!): Order
+
+  "Returns a form to upload one image for a product directly to storage"
+  requestProductImageUpload(input: ImageUploadInput!): ImageUpload
+  "Validates an uploaded image (key from requestProductImageUpload) and adds it to the product"
+  confirmProductImageUpload(input: ProductImageInput!): Product
+  removeProductImage(input: ProductImageInput!): Product
 }
 
 type AccountPage {

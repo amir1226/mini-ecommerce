@@ -3,11 +3,19 @@ package pb;
 
 option go_package = "github.com/amir1226/mini-ecommerce/catalog/pb";
 
+message Image {
+  // Object key in the images bucket; identifies the image for RemoveProductImage
+  string key = 1;
+  // Public URL the image can be downloaded from
+  string url = 2;
+}
+
 message Product {
-  string id          = 1;
-  string name        = 2;
-  string description = 3;
-  double price       = 4;
+  string         id          = 1;
+  string         name        = 2;
+  string         description = 3;
+  double         price       = 4;
+  repeated Image images      = 5;
 }
 
 message PostProductRequest {
@@ -40,8 +48,51 @@ message GetProductsResponse {
   int32                       total    = 2;
 }
 
+message RequestImageUploadRequest {
+  string product_id   = 1;
+  // image/jpeg, image/png or image/webp
+  string content_type = 2;
+}
+
+// A presigned POST form: the client sends a multipart/form-data POST to url with
+// every field (in any order) followed by the file in a field named "file".
+message RequestImageUploadResponse {
+  string              url        = 1;
+  map<string, string> fields     = 2;
+  // Key of the uploaded object, to pass to ConfirmImageUpload
+  string              key        = 3;
+  int64               max_bytes  = 4;
+  // Unix time in seconds after which the form is no longer accepted
+  int64               expires_at = 5;
+}
+
+message ConfirmImageUploadRequest {
+  string product_id = 1;
+  string key        = 2;
+}
+
+message ConfirmImageUploadResponse {
+  Product product = 1;
+}
+
+message RemoveProductImageRequest {
+  string product_id = 1;
+  string key        = 2;
+}
+
+message RemoveProductImageResponse {
+  Product product = 1;
+}
+
 service CatalogService {
   rpc PostProduct(PostProductRequest) returns (PostProductResponse);
   rpc GetProduct(GetProductRequest) returns (GetProductResponse);
   rpc GetProducts(GetProductsRequest) returns (GetProductsResponse);
+
+  // Product images are uploaded by the client directly to the bucket:
+  // RequestImageUpload returns a presigned form limited in size and type, and
+  // ConfirmImageUpload validates the uploaded file and adds it to the product.
+  rpc RequestImageUpload(RequestImageUploadRequest) returns (RequestImageUploadResponse);
+  rpc ConfirmImageUpload(ConfirmImageUploadRequest) returns (ConfirmImageUploadResponse);
+  rpc RemoveProductImage(RemoveProductImageRequest) returns (RemoveProductImageResponse);
 }

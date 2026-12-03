@@ -123,6 +123,8 @@ jobs:
     env:
       # Fail instead of skipping if a database is not reachable
       REQUIRE_INTEGRATION_DBS: "1"
+      # The AWS Emulator started below (HTTPS, its certificate is valid for localhost)
+      TEST_S3_ENDPOINT: https://localhost:9297
     steps:
       - uses: actions/checkout@v7
 
@@ -132,12 +134,35 @@ jobs:
           # The default cache key hashes go.mod only; go.sum changes with every dependency update
           cache-dependency-path: go.sum
 
+      # S3 for the image storage tests. The AWS Emulator has no published image to
+      # run as a service container, so it runs on the runner from its package.
+      # Only "latest" is published: the step prints the version in use.
+      - name: Start AWS Emulator (S3)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/aws-emulator.deb" \
+            https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator_amd64.deb
+          sudo apt-get install -y -qq "$RUNNER_TEMP/aws-emulator.deb" > /dev/null
+          aws-emulator --version
+          # Same flags as infra/s3/emulator.dockerfile
+          nohup aws-emulator -p 9297 --auth off --telemetry off > "$RUNNER_TEMP/aws-emulator.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -kfs https://localhost:9297/__admin/health > /dev/null && break
+            sleep 1
+          done
+          curl -kfsS https://localhost:9297/__admin/health > /dev/null
+          # The emulator creates its own CA on start; the SDK and the tests trust it through this variable
+          echo "AWS_CA_BUNDLE=$HOME/.aws/emulator/9297/ca.pem" >> "$GITHUB_ENV"
+
       - name: Integration tests
         run: go test -tags integration -count=1 -coverprofile=coverage.out ./...
 
-      # Repositories only: they can only be exercised against real databases
+      # Repositories and storage only: they can only be exercised against real systems
       - name: Coverage (integration layer)
         run: bash scripts/check-coverage.sh integration coverage.out
+
+      - name: AWS Emulator log
+        if: failure()
+        run: cat "$RUNNER_TEMP/aws-emulator.log"
 
   # Every folder with an app.dockerfile is a service. Discovering them here means a
   # new service is built (and later deployed) without editing this workflow.
