@@ -5,9 +5,10 @@
 #
 # Layers are defined by file patterns, not by a list of services, so a new
 # service that follows the project conventions is included automatically:
-#   unit         every non-generated file except repositories
+#   unit         every non-generated file except repositories and storage
 #                (business logic, gRPC servers and clients, GraphQL gateway)
-#   integration  repositories only (they need a real Postgres / Elasticsearch)
+#   integration  repositories and storage adapters only (they need a real
+#                Postgres / Elasticsearch / S3)
 #
 # Each layer must reach MIN_TOTAL overall and MIN_PACKAGE in every package, so a
 # new service without tests cannot hide behind the coverage of the others.
@@ -25,8 +26,9 @@ MIN_PACKAGE="${MIN_PACKAGE:-60}"
 # that only wire things together, scripts and test helpers
 EXCLUDE='/pb/|/cmd/|/scripts/|/internal/testutil/|generated[.]go:|models_gen[.]go:'
 
-# Repository convention: repository.go, *repository*.go or a repository/ folder
-REPOSITORY='/repository/|/[^/]*repository[^/]*[.]go:'
+# Adapters to external systems: repository.go, *repository*.go, *storage*.go or a
+# repository/ folder
+REPOSITORY='/repository/|/[^/]*(repository|storage)[^/]*[.]go:'
 
 layer="${1:?usage: $0 <unit|integration> <coverage profile>}"
 profile="${2:?usage: $0 <unit|integration> <coverage profile>}"

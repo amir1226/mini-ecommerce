@@ -26,6 +26,11 @@ type Repository interface {
 	ListProducts(ctx context.Context, skip uint64, take uint64) ([]Product, uint64, error)
 	ListProductsWithIDs(ctx context.Context, ids []string) ([]Product, error)
 	SearchProducts(ctx context.Context, query string, skip uint64, take uint64) ([]Product, uint64, error)
+	// AddProductImage appends key to the images of the product unless it already
+	// has max images (ErrTooManyImages). Adding a key twice has no effect.
+	AddProductImage(ctx context.Context, id string, key string, max int) (*Product, error)
+	// RemoveProductImage removes key from the images of the product (ErrImageNotFound if absent)
+	RemoveProductImage(ctx context.Context, id string, key string) (*Product, error)
 }
 
 type elasticSearchRepository struct {
@@ -37,6 +42,16 @@ type productDocument struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
 	Price       float64 `json:"price"`
+	// Object keys of the images, in display order
+	Images []string `json:"images,omitempty"`
+}
+
+func (d productDocument) toProduct(id string) Product {
+	images := make([]Image, len(d.Images))
+	for i, key := range d.Images {
+		images[i] = Image{Key: key}
+	}
+	return Product{ID: id, Name: d.Name, Description: d.Description, Price: d.Price, Images: images}
 }
 
 // searchResult is the subset of the Elasticsearch _search response we use
@@ -114,12 +129,17 @@ var indexDefinition = map[string]interface{}{
 			"name":        map[string]interface{}{"type": "text", "analyzer": "product_text"},
 			"description": map[string]interface{}{"type": "text", "analyzer": "product_text"},
 			"price":       map[string]interface{}{"type": "double"},
+			"images":      imagesMapping,
 		},
 	},
 }
 
+// imagesMapping stores image keys without indexing them: they are only returned, never searched
+var imagesMapping = map[string]interface{}{"type": "keyword", "index": false}
+
 // ensureIndex creates the catalog index with its mapping if it does not exist yet.
-// An existing index is left untouched (changing analyzers requires a reindex).
+// For an existing index only new fields are added to the mapping (changing
+// analyzers requires a reindex).
 func (r *elasticSearchRepository) ensureIndex(ctx context.Context) error {
 	res, err := r.client.Indices.Exists(
 		[]string{r.index},
@@ -130,7 +150,7 @@ func (r *elasticSearchRepository) ensureIndex(ctx context.Context) error {
 	}
 	res.Body.Close()
 	if res.StatusCode == http.StatusOK {
-		return nil
+		return r.addImagesMapping(ctx)
 	}
 
 	body, err := json.Marshal(indexDefinition)
@@ -154,6 +174,30 @@ func (r *elasticSearchRepository) ensureIndex(ctx context.Context) error {
 	return nil
 }
 
+// addImagesMapping adds the images field to indexes created before it existed.
+// Without it, the first image would create a dynamic text + keyword mapping.
+func (r *elasticSearchRepository) addImagesMapping(ctx context.Context) error {
+	body, err := json.Marshal(map[string]interface{}{
+		"properties": map[string]interface{}{"images": imagesMapping},
+	})
+	if err != nil {
+		return err
+	}
+	res, err := r.client.Indices.PutMapping(
+		[]string{r.index},
+		bytes.NewReader(body),
+		r.client.Indices.PutMapping.WithContext(ctx),
+	)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.IsError() {
+		return fmt.Errorf("elasticsearch put mapping error: %s", res.String())
+	}
+	return nil
+}
+
 func (r *elasticSearchRepository) Close() error {
 	return nil
 }
@@ -163,6 +207,9 @@ func (r *elasticSearchRepository) PutProduct(ctx context.Context, product Produc
 		Name:        product.Name,
 		Description: product.Description,
 		Price:       product.Price,
+	}
+	for _, img := range product.Images {
+		document.Images = append(document.Images, img.Key)
 	}
 
 	body, err := json.Marshal(document)
@@ -218,12 +265,8 @@ func (r *elasticSearchRepository) GetProductByID(ctx context.Context, id string)
 		return nil, ErrNotFound
 	}
 
-	return &Product{
-		ID:          id,
-		Name:        result.Source.Name,
-		Description: result.Source.Description,
-		Price:       result.Source.Price,
-	}, nil
+	p := result.Source.toProduct(id)
+	return &p, nil
 }
 
 func (r *elasticSearchRepository) ListProducts(
@@ -293,12 +336,7 @@ func (r *elasticSearchRepository) ListProductsWithIDs(
 			return nil, err
 		}
 
-		products = append(products, Product{
-			ID:          doc.ID,
-			Name:        p.Name,
-			Description: p.Description,
-			Price:       p.Price,
-		})
+		products = append(products, p.toProduct(doc.ID))
 	}
 
 	return products, nil
@@ -372,15 +410,103 @@ func (r *elasticSearchRepository) search(
 
 	products := make([]Product, 0, len(result.Hits.Hits))
 	for _, hit := range result.Hits.Hits {
-		products = append(products, Product{
-			ID:          hit.ID,
-			Name:        hit.Source.Name,
-			Description: hit.Source.Description,
-			Price:       hit.Source.Price,
-		})
+		products = append(products, hit.Source.toProduct(hit.ID))
 	}
 
 	return products, result.Hits.Total.Value, nil
+}
+
+// Scripts run atomically on the document, so concurrent updates cannot exceed
+// the limit or lose an image. ctx.op = 'noop' leaves the document unchanged.
+const (
+	addImageScript = `
+if (ctx._source.images == null) { ctx._source.images = new ArrayList(); }
+if (ctx._source.images.contains(params.key) || ctx._source.images.size() >= params.max) {
+  ctx.op = 'noop';
+} else {
+  ctx._source.images.add(params.key);
+}`
+	removeImageScript = `
+if (ctx._source.images == null || !ctx._source.images.removeIf(k -> k == params.key)) {
+  ctx.op = 'noop';
+}`
+)
+
+func (r *elasticSearchRepository) AddProductImage(ctx context.Context, id string, key string, max int) (*Product, error) {
+	p, changed, err := r.updateImages(ctx, id, addImageScript, map[string]interface{}{"key": key, "max": max})
+	if err != nil {
+		return nil, err
+	}
+	// Unchanged means the key was already there (nothing to do) or the product is full
+	if !changed && !hasImage(p, key) {
+		return nil, ErrTooManyImages
+	}
+	return p, nil
+}
+
+func (r *elasticSearchRepository) RemoveProductImage(ctx context.Context, id string, key string) (*Product, error) {
+	p, changed, err := r.updateImages(ctx, id, removeImageScript, map[string]interface{}{"key": key})
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return nil, ErrImageNotFound
+	}
+	return p, nil
+}
+
+// updateImages runs a script update and returns the resulting product and
+// whether the document changed
+func (r *elasticSearchRepository) updateImages(ctx context.Context, id string, script string, params map[string]interface{}) (*Product, bool, error) {
+	body, err := json.Marshal(map[string]interface{}{
+		"script": map[string]interface{}{"source": script, "lang": "painless", "params": params},
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	res, err := r.client.Update(
+		r.index,
+		id,
+		bytes.NewReader(body),
+		// Retried on version conflicts with other updates of the same product
+		r.client.Update.WithRetryOnConflict(5),
+		// Return the updated document
+		r.client.Update.WithSource("true"),
+		r.client.Update.WithContext(ctx),
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	defer res.Body.Close()
+
+	// Missing document (document_missing_exception) or missing index
+	if res.StatusCode == http.StatusNotFound {
+		return nil, false, ErrNotFound
+	}
+	if res.IsError() {
+		return nil, false, fmt.Errorf("elasticsearch update error: %s", res.String())
+	}
+
+	var result struct {
+		Result string `json:"result"`
+		Get    struct {
+			Source productDocument `json:"_source"`
+		} `json:"get"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&result); err != nil {
+		return nil, false, err
+	}
+	p := result.Get.Source.toProduct(id)
+	return &p, result.Result == "updated", nil
+}
+
+func hasImage(p *Product, key string) bool {
+	for _, img := range p.Images {
+		if img.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 // uniqueStrings removes repeated values, keeping the first occurrence order

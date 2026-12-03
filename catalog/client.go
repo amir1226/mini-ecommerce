@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"time"
 
 	"github.com/amir1226/mini-ecommerce/catalog/pb"
 	"google.golang.org/grpc"
@@ -46,12 +47,8 @@ func (c *Client) PostProduct(ctx context.Context, name string, description strin
 	if err != nil {
 		return nil, err
 	}
-	return &Product{
-		ID:          r.GetProduct().GetId(),
-		Name:        r.GetProduct().GetName(),
-		Description: r.GetProduct().GetDescription(),
-		Price:       r.GetProduct().GetPrice(),
-	}, nil
+	p := fromProtoProduct(r.GetProduct())
+	return &p, nil
 }
 
 func (c *Client) GetProduct(ctx context.Context, id string) (*Product, error) {
@@ -62,12 +59,8 @@ func (c *Client) GetProduct(ctx context.Context, id string) (*Product, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Product{
-		ID:          r.GetProduct().GetId(),
-		Name:        r.GetProduct().GetName(),
-		Description: r.GetProduct().GetDescription(),
-		Price:       r.GetProduct().GetPrice(),
-	}, nil
+	p := fromProtoProduct(r.GetProduct())
+	return &p, nil
 }
 
 func (c *Client) GetProducts(
@@ -92,12 +85,53 @@ func (c *Client) GetProducts(
 
 	products := make([]Product, len(r.Products))
 	for i, p := range r.Products {
-		products[i] = Product{
-			ID:          p.GetProduct().GetId(),
-			Name:        p.GetProduct().GetName(),
-			Description: p.GetProduct().GetDescription(),
-			Price:       p.GetProduct().GetPrice(),
-		}
+		products[i] = fromProtoProduct(p.GetProduct())
 	}
 	return products, int(r.GetTotal()), nil
+}
+
+func (c *Client) RequestImageUpload(ctx context.Context, productID string, contentType string) (*UploadForm, error) {
+	r, err := c.service.RequestImageUpload(ctx, &pb.RequestImageUploadRequest{ProductId: productID, ContentType: contentType})
+	if err != nil {
+		return nil, err
+	}
+	return &UploadForm{
+		URL:       r.GetUrl(),
+		Fields:    r.GetFields(),
+		Key:       r.GetKey(),
+		MaxBytes:  r.GetMaxBytes(),
+		ExpiresAt: time.Unix(r.GetExpiresAt(), 0).UTC(),
+	}, nil
+}
+
+func (c *Client) ConfirmImageUpload(ctx context.Context, productID string, key string) (*Product, error) {
+	r, err := c.service.ConfirmImageUpload(ctx, &pb.ConfirmImageUploadRequest{ProductId: productID, Key: key})
+	if err != nil {
+		return nil, err
+	}
+	p := fromProtoProduct(r.GetProduct())
+	return &p, nil
+}
+
+func (c *Client) RemoveProductImage(ctx context.Context, productID string, key string) (*Product, error) {
+	r, err := c.service.RemoveProductImage(ctx, &pb.RemoveProductImageRequest{ProductId: productID, Key: key})
+	if err != nil {
+		return nil, err
+	}
+	p := fromProtoProduct(r.GetProduct())
+	return &p, nil
+}
+
+func fromProtoProduct(p *pb.Product) Product {
+	images := make([]Image, len(p.GetImages()))
+	for i, img := range p.GetImages() {
+		images[i] = Image{Key: img.GetKey(), URL: img.GetUrl()}
+	}
+	return Product{
+		ID:          p.GetId(),
+		Name:        p.GetName(),
+		Description: p.GetDescription(),
+		Price:       p.GetPrice(),
+		Images:      images,
+	}
 }

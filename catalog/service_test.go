@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 type fakeRepository struct {
 	products map[string]Product
 	err      error
+	addErr   error
 
 	lastCall  string
 	lastQuery string
@@ -44,6 +46,8 @@ func (r *fakeRepository) GetProductByID(ctx context.Context, id string) (*Produc
 	if !ok {
 		return nil, ErrNotFound
 	}
+	// Like Elasticsearch, return a copy: the service must not change stored data
+	p.Images = append([]Image(nil), p.Images...)
 	return &p, nil
 }
 
@@ -63,6 +67,7 @@ func (r *fakeRepository) ListProductsWithIDs(ctx context.Context, ids []string) 
 	var out []Product
 	for _, id := range ids {
 		if p, ok := r.products[id]; ok {
+			p.Images = append([]Image(nil), p.Images...)
 			out = append(out, p)
 		}
 	}
@@ -80,6 +85,7 @@ func (r *fakeRepository) SearchProducts(ctx context.Context, query string, skip,
 func (r *fakeRepository) all() []Product {
 	out := []Product{}
 	for _, p := range r.products {
+		p.Images = append([]Image(nil), p.Images...)
 		out = append(out, p)
 	}
 	return out
@@ -115,7 +121,7 @@ func TestPostProductValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := newFakeRepository()
 
-			p, err := NewService(repo).PostProduct(context.Background(), tt.pName, "desc", tt.price)
+			p, err := NewService(repo, newFakeStorage()).PostProduct(context.Background(), tt.pName, "desc", tt.price)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error = %v, want %v", err, tt.wantErr)
@@ -129,7 +135,7 @@ func TestPostProductValidation(t *testing.T) {
 			if _, err := uuid.Parse(p.ID); err != nil {
 				t.Errorf("id %q is not a UUID", p.ID)
 			}
-			if repo.products[p.ID] != *p {
+			if !reflect.DeepEqual(repo.products[p.ID], *p) {
 				t.Errorf("stored %+v, want %+v", repo.products[p.ID], *p)
 			}
 		})
@@ -139,7 +145,7 @@ func TestPostProductValidation(t *testing.T) {
 func TestPostProductTrimsNameButKeepsDescription(t *testing.T) {
 	repo := newFakeRepository()
 
-	p, err := NewService(repo).PostProduct(context.Background(), "  Mouse  ", "  con espacios  ", 10)
+	p, err := NewService(repo, newFakeStorage()).PostProduct(context.Background(), "  Mouse  ", "  con espacios  ", 10)
 
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +156,7 @@ func TestPostProductTrimsNameButKeepsDescription(t *testing.T) {
 }
 
 func TestPostProductEmptyDescriptionIsAllowed(t *testing.T) {
-	if _, err := NewService(newFakeRepository()).PostProduct(context.Background(), "Mouse", "", 10); err != nil {
+	if _, err := NewService(newFakeRepository(), newFakeStorage()).PostProduct(context.Background(), "Mouse", "", 10); err != nil {
 		t.Fatalf("description is optional: %v", err)
 	}
 }
@@ -178,7 +184,7 @@ func TestPagination(t *testing.T) {
 		for _, op := range []string{"list", "search"} {
 			t.Run(op+"/"+tt.name, func(t *testing.T) {
 				repo := newFakeRepository()
-				s := NewService(repo)
+				s := NewService(repo, newFakeStorage())
 
 				var err error
 				if op == "list" {
@@ -206,7 +212,7 @@ func TestPagination(t *testing.T) {
 }
 
 func TestGetProductNotFound(t *testing.T) {
-	_, err := NewService(newFakeRepository()).GetProduct(context.Background(), "missing")
+	_, err := NewService(newFakeRepository(), newFakeStorage()).GetProduct(context.Background(), "missing")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("error = %v, want ErrNotFound", err)
 	}

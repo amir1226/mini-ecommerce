@@ -36,7 +36,7 @@ func startTestServer(t *testing.T, s Service) *Client {
 
 func TestGRPCGetProductsRouting(t *testing.T) {
 	repo := newFakeRepository()
-	client := startTestServer(t, NewService(repo))
+	client := startTestServer(t, NewService(repo, newFakeStorage()))
 	ctx := context.Background()
 	p, err := client.PostProduct(ctx, "Mouse", "inalámbrico", 20)
 	if err != nil {
@@ -75,7 +75,7 @@ func TestGRPCGetProductsRouting(t *testing.T) {
 }
 
 func TestGRPCErrorCodes(t *testing.T) {
-	client := startTestServer(t, NewService(newFakeRepository()))
+	client := startTestServer(t, NewService(newFakeRepository(), newFakeStorage()))
 	ctx := context.Background()
 
 	tests := []struct {
@@ -117,7 +117,7 @@ func TestGRPCErrorCodes(t *testing.T) {
 func TestGRPCInternalErrorsAreHidden(t *testing.T) {
 	repo := newFakeRepository()
 	repo.err = errors.New("elasticsearch search error: [500] cluster_block_exception")
-	client := startTestServer(t, NewService(repo))
+	client := startTestServer(t, NewService(repo, newFakeStorage()))
 
 	_, _, err := client.GetProducts(context.Background(), nil, "", 0, 0)
 
