@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sort"
 
 	"github.com/amir1226/mini-ecommerce/order"
 )
@@ -30,7 +31,7 @@ func (r *mutationResolver) CreateProduct(ctx context.Context, input ProductInput
 	if err != nil {
 		return nil, grpcError("create product", err)
 	}
-	return &Product{ID: p.ID, Name: p.Name, Description: p.Description, Price: p.Price}, nil
+	return toGraphQLProduct(*p), nil
 }
 
 func (r *mutationResolver) CreateOrder(ctx context.Context, input OrderInput) (*Order, error) {
@@ -53,4 +54,53 @@ func (r *mutationResolver) CreateOrder(ctx context.Context, input OrderInput) (*
 		return nil, grpcError("create order", err)
 	}
 	return toGraphQLOrder(*o), nil
+}
+
+func (r *mutationResolver) RequestProductImageUpload(ctx context.Context, input ImageUploadInput) (*ImageUpload, error) {
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
+
+	form, err := r.server.catalogClient.RequestImageUpload(ctx, input.ProductID, input.ContentType)
+	if err != nil {
+		return nil, grpcError("request product image upload", err)
+	}
+	// Sorted so that responses are stable; S3 accepts the fields in any order
+	names := make([]string, 0, len(form.Fields))
+	for name := range form.Fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	fields := make([]*FormField, 0, len(names))
+	for _, name := range names {
+		fields = append(fields, &FormField{Name: name, Value: form.Fields[name]})
+	}
+	return &ImageUpload{
+		URL:       form.URL,
+		Fields:    fields,
+		Key:       form.Key,
+		MaxBytes:  int(form.MaxBytes),
+		ExpiresAt: form.ExpiresAt,
+	}, nil
+}
+
+func (r *mutationResolver) ConfirmProductImageUpload(ctx context.Context, input ProductImageInput) (*Product, error) {
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
+
+	p, err := r.server.catalogClient.ConfirmImageUpload(ctx, input.ProductID, input.Key)
+	if err != nil {
+		return nil, grpcError("confirm product image upload", err)
+	}
+	return toGraphQLProduct(*p), nil
+}
+
+func (r *mutationResolver) RemoveProductImage(ctx context.Context, input ProductImageInput) (*Product, error) {
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
+
+	p, err := r.server.catalogClient.RemoveProductImage(ctx, input.ProductID, input.Key)
+	if err != nil {
+		return nil, grpcError("remove product image", err)
+	}
+	return toGraphQLProduct(*p), nil
 }

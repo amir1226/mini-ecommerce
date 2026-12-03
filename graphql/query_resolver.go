@@ -55,7 +55,7 @@ func (r *queryResolver) Products(ctx context.Context, pagination *PaginationInpu
 			return nil, grpcError("get product", err)
 		}
 		return &ProductPage{
-			Items: []*Product{{ID: p.ID, Name: p.Name, Description: p.Description, Price: p.Price}},
+			Items: []*Product{toGraphQLProduct(*p)},
 			Total: 1,
 			Take:  1,
 		}, nil
@@ -74,12 +74,7 @@ func (r *queryResolver) Products(ctx context.Context, pagination *PaginationInpu
 
 	products := make([]*Product, 0, len(productList))
 	for _, p := range productList {
-		products = append(products, &Product{
-			ID:          p.ID,
-			Name:        p.Name,
-			Description: p.Description,
-			Price:       p.Price,
-		})
+		products = append(products, toGraphQLProduct(p))
 	}
 	return &ProductPage{
 		Items:   products,

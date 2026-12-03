@@ -61,6 +61,9 @@ type fakeCatalog struct {
 	products []*catalogpb.Product
 	err      error
 	lastReq  *catalogpb.GetProductsRequest
+
+	imageErr   error
+	imageCalls []string
 }
 
 func (s *fakeCatalog) GetProduct(ctx context.Context, r *catalogpb.GetProductRequest) (*catalogpb.GetProductResponse, error) {
