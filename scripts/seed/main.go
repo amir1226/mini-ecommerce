@@ -1,6 +1,10 @@
 // Command seed populates the databases with sample accounts, products (with a
 // generated image each) and orders through the GraphQL gateway.
 //
+// Products are created by an admin account (admin@example.com), and each sample
+// account logs in to create its own orders. The passwords are in this file:
+// they are for local development only.
+//
 // It only seeds empty databases, so running it again creates no duplicates.
 // When there is data already, it replaces product images whose files are
 // missing (the local S3 emulator loses its files when it restarts).
@@ -18,6 +22,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -27,12 +32,22 @@ type product struct {
 	Price       float64
 }
 
-var accounts = []string{
-	"Ana Torres",
-	"Carlos Ruiz",
-	"Lucía Gómez",
-	"Diego Martínez",
-	"Sofía Herrera",
+type sampleAccount struct {
+	Name, Email, Password string
+}
+
+// admin must be in ADMIN_EMAILS of the account service (docker-compose.yaml)
+var admin = sampleAccount{"Admin", "admin@example.com", "admin-password"}
+
+// samplePassword is the password of every sample customer
+const samplePassword = "password123"
+
+var accounts = []sampleAccount{
+	{"Ana Torres", "ana@example.com", samplePassword},
+	{"Carlos Ruiz", "carlos@example.com", samplePassword},
+	{"Lucía Gómez", "lucia@example.com", samplePassword},
+	{"Diego Martínez", "diego@example.com", samplePassword},
+	{"Sofía Herrera", "sofia@example.com", samplePassword},
 }
 
 var products = []product{
@@ -80,6 +95,15 @@ type client struct {
 	// s3URL replaces scheme and host of upload forms and image URLs, which point
 	// to where the browser reaches S3 (localhost:9000) and not where this runs
 	s3URL string
+	// token is sent in the Authorization header, when set
+	token string
+}
+
+// as returns a client that makes its requests as the account of token
+func (c *client) as(token string) *client {
+	copy := *c
+	copy.token = token
+	return &copy
 }
 
 func (c *client) do(query string, variables map[string]any, out any) error {
@@ -87,7 +111,15 @@ func (c *client) do(query string, variables map[string]any, out any) error {
 	if err != nil {
 		return err
 	}
-	res, err := c.http.Post(c.url, "application/json", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	res, err := c.http.Do(req)
 	if err != nil {
 		return err
 	}
@@ -107,23 +139,66 @@ func (c *client) do(query string, variables map[string]any, out any) error {
 // (it refreshes every second) before orders look them up by id
 const searchRefreshWait = 2 * time.Second
 
+// errInvalidCredentials is the message of the gateway for a failed login
+const errInvalidCredentials = "invalid email or password"
+
+// login returns the token of the account
+func (c *client) login(a sampleAccount) (string, error) {
+	var out struct {
+		Login struct{ Token string } `json:"login"`
+	}
+	err := c.do(`mutation($input: LoginInput!) { login(input: $input) { token } }`,
+		map[string]any{"input": map[string]any{"email": a.Email, "password": a.Password}}, &out)
+	return out.Login.Token, err
+}
+
+// registerOrLogin creates the account, or logs in if it exists already, and
+// returns its id and token
+func (c *client) registerOrLogin(a sampleAccount) (string, string, error) {
+	var out struct {
+		Register struct {
+			Token   string
+			Account struct{ ID string }
+		} `json:"register"`
+	}
+	err := c.do(`mutation($input: RegisterInput!) { register(input: $input) { token account { id } } }`,
+		map[string]any{"input": map[string]any{"name": a.Name, "email": a.Email, "password": a.Password}}, &out)
+	if err == nil {
+		return out.Register.Account.ID, out.Register.Token, nil
+	}
+	if !strings.Contains(err.Error(), "email already registered") {
+		return "", "", err
+	}
+	token, err := c.login(a)
+	if err != nil {
+		return "", "", err
+	}
+	var me struct {
+		Me struct{ ID string } `json:"me"`
+	}
+	if err := c.as(token).do(`{ me { id } }`, nil, &me); err != nil {
+		return "", "", err
+	}
+	return me.Me.ID, token, nil
+}
+
 // seedAll creates every sample account, product and order
 func seedAll(c *client, withImages bool) {
-	accountIDs := make([]string, len(accounts))
-	for i, name := range accounts {
-		var out struct {
-			CreateAccount struct{ ID string } `json:"createAccount"`
-		}
-		err := c.do(
-			`mutation($input: AccountInput!) { createAccount(input: $input) { id } }`,
-			map[string]any{"input": map[string]any{"name": name}},
-			&out,
-		)
+	_, adminToken, err := c.registerOrLogin(admin)
+	if err != nil {
+		log.Fatalf("creating the admin account: %v", err)
+	}
+	fmt.Printf("admin    %s / %s\n", admin.Email, admin.Password)
+	asAdmin := c.as(adminToken)
+
+	tokens := make([]string, len(accounts))
+	for i, a := range accounts {
+		id, token, err := c.registerOrLogin(a)
 		if err != nil {
-			log.Fatalf("creating account %q: %v", name, err)
+			log.Fatalf("creating account %q: %v", a.Name, err)
 		}
-		accountIDs[i] = out.CreateAccount.ID
-		fmt.Printf("account  %s  %s\n", accountIDs[i], name)
+		tokens[i] = token
+		fmt.Printf("account  %s  %-15s %s / %s\n", id, a.Name, a.Email, a.Password)
 	}
 
 	productIDs := make([]string, len(products))
@@ -131,7 +206,7 @@ func seedAll(c *client, withImages bool) {
 		var out struct {
 			CreateProduct struct{ ID string } `json:"createProduct"`
 		}
-		err := c.do(
+		err := asAdmin.do(
 			`mutation($input: ProductInput!) { createProduct(input: $input) { id } }`,
 			map[string]any{"input": map[string]any{
 				"name":        p.Name,
@@ -145,7 +220,7 @@ func seedAll(c *client, withImages bool) {
 		}
 		productIDs[i] = out.CreateProduct.ID
 		if withImages {
-			if err := c.uploadImage(productIDs[i], i); err != nil {
+			if err := asAdmin.uploadImage(productIDs[i], i); err != nil {
 				log.Fatalf("adding image to product %q: %v", p.Name, err)
 			}
 		}
@@ -154,7 +229,7 @@ func seedAll(c *client, withImages bool) {
 
 	time.Sleep(searchRefreshWait)
 
-	for accIdx := range accounts {
+	for accIdx, a := range accounts {
 		for _, items := range orders[accIdx] {
 			orderProducts := []map[string]any{}
 			for prodIdx, qty := range items {
@@ -166,20 +241,18 @@ func seedAll(c *client, withImages bool) {
 					TotalPrice float64 `json:"totalPrice"`
 				} `json:"createOrder"`
 			}
-			err := c.do(
+			// Orders are created for the account of the token
+			err := c.as(tokens[accIdx]).do(
 				`mutation($input: OrderInput!) { createOrder(input: $input) { id totalPrice } }`,
-				map[string]any{"input": map[string]any{
-					"accountId": accountIDs[accIdx],
-					"products":  orderProducts,
-				}},
+				map[string]any{"input": map[string]any{"products": orderProducts}},
 				&out,
 			)
 			if err != nil {
-				log.Fatalf("creating order for %q: %v", accounts[accIdx], err)
+				log.Fatalf("creating order for %q: %v", a.Name, err)
 			}
-			fmt.Printf("order    %s  %-15s total %.2f\n", out.CreateOrder.ID, accounts[accIdx], out.CreateOrder.TotalPrice)
+			fmt.Printf("order    %s  %-15s total %.2f\n", out.CreateOrder.ID, a.Name, out.CreateOrder.TotalPrice)
 		}
 	}
 
-	fmt.Printf("\nSeeded %d accounts, %d products and orders.\n", len(accounts), len(products))
+	fmt.Printf("\nSeeded %d accounts (and the admin), %d products and orders.\n", len(accounts), len(products))
 }

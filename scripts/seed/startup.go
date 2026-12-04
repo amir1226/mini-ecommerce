@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -23,7 +24,7 @@ func main() {
 	s3URL := flag.String("s3-url", os.Getenv("S3_URL"), "where to reach S3 if not where the browser does, e.g. http://s3:9000 inside Docker")
 	wait := flag.Duration("wait", envDuration("SEED_WAIT", 0), "keep retrying until the gateway answers, for up to this long")
 	withImages := flag.Bool("images", true, "upload a generated image for each product")
-	force := flag.Bool("force", false, "seed even if there is data already (creates duplicates)")
+	force := flag.Bool("force", false, "seed even if there is data already (duplicates products and orders; accounts are reused)")
 	flag.Parse()
 
 	if os.Getenv("SEED") == "false" {
@@ -33,19 +34,26 @@ func main() {
 
 	c := &client{url: *gqlURL, http: &http.Client{Timeout: requestTimeout}, s3URL: *s3URL}
 
-	accounts, products, err := c.waitForCounts(*wait)
+	adminToken, products, err := c.waitForState(*wait)
 	if err != nil {
 		log.Fatalf("gateway not ready: %v", err)
 	}
 
 	switch {
-	case *force || (accounts == 0 && products == 0):
+	case *force || (adminToken == "" && products == 0):
 		seedAll(c, *withImages)
 	case !*withImages:
-		log.Printf("Data found (%d accounts, %d products): nothing to do", accounts, products)
+		log.Printf("Data found (%d products): nothing to do", products)
 	default:
-		log.Printf("Data found (%d accounts, %d products): not seeding, checking product images", accounts, products)
-		removed, replaced, err := c.repairImages()
+		if adminToken == "" {
+			// The account database was reset but the catalog was not
+			log.Printf("Data found (%d products) but no admin account: creating it", products)
+			if _, adminToken, err = c.registerOrLogin(admin); err != nil {
+				log.Fatalf("creating the admin account: %v", err)
+			}
+		}
+		log.Printf("Data found (%d products): not seeding, checking product images", products)
+		removed, replaced, err := c.as(adminToken).repairImages()
 		if err != nil {
 			log.Fatalf("repairing images: %v", err)
 		}
@@ -53,21 +61,28 @@ func main() {
 	}
 }
 
-// waitForCounts returns the number of accounts and products, retrying while the
-// gateway or the services behind it are still starting
-func (c *client) waitForCounts(wait time.Duration) (int, int, error) {
+// waitForState returns the token of the sample admin (empty if that account
+// does not exist) and the number of products, retrying while the gateway or
+// the services behind it are still starting
+func (c *client) waitForState(wait time.Duration) (string, int, error) {
 	deadline := time.Now().Add(wait)
 	for {
 		var out struct {
-			Accounts struct{ Total int } `json:"accounts"`
 			Products struct{ Total int } `json:"products"`
 		}
-		err := c.do(`{ accounts(pagination: {take: 1}) { total } products(pagination: {take: 1}) { total } }`, nil, &out)
+		err := c.do(`{ products(pagination: {take: 1}) { total } }`, nil, &out)
 		if err == nil {
-			return out.Accounts.Total, out.Products.Total, nil
+			token, loginErr := c.login(admin)
+			switch {
+			case loginErr == nil:
+				return token, out.Products.Total, nil
+			case strings.Contains(loginErr.Error(), errInvalidCredentials):
+				return "", out.Products.Total, nil
+			}
+			err = loginErr
 		}
 		if time.Now().After(deadline) {
-			return 0, 0, err
+			return "", 0, err
 		}
 		log.Printf("Waiting for the gateway: %v", err)
 		time.Sleep(retryDelay)
