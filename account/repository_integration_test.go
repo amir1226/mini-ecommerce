@@ -4,6 +4,7 @@ package account
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -39,12 +40,21 @@ func TestNewPostgresRepositoryUnreachable(t *testing.T) {
 	}
 }
 
+// newAccount returns a valid account with a unique email
+func newAccount(name string) Account {
+	id := uuid.Must(uuid.NewV7()).String()
+	return Account{ID: id, Name: name, Email: id + "@example.com", Role: RoleCustomer}
+}
+
+var testHash = []byte("$2a$04$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ01234")
+
 func TestPostgresPutAndGetAccount(t *testing.T) {
 	repo := newTestRepository(t)
 	ctx := context.Background()
 
-	acc := Account{ID: uuid.Must(uuid.NewV7()).String(), Name: strings.Repeat("ñ", 24)}
-	if err := repo.PutAccount(ctx, acc); err != nil {
+	acc := newAccount(strings.Repeat("ñ", 24))
+	acc.Role = RoleAdmin
+	if err := repo.PutAccount(ctx, acc, testHash); err != nil {
 		t.Fatalf("24 multibyte characters must fit in VARCHAR(24): %v", err)
 	}
 
@@ -55,39 +65,77 @@ func TestPostgresPutAndGetAccount(t *testing.T) {
 	if got == nil || *got != acc {
 		t.Fatalf("got %+v, want %+v", got, acc)
 	}
+
+	gotAcc, gotHash, err := repo.GetCredentialsByEmail(ctx, acc.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotAcc == nil || *gotAcc != acc || string(gotHash) != string(testHash) {
+		t.Fatalf("credentials = (%+v, %q), want (%+v, %q)", gotAcc, gotHash, acc, testHash)
+	}
 }
 
 func TestPostgresGetMissingAccountReturnsNil(t *testing.T) {
 	repo := newTestRepository(t)
+	ctx := context.Background()
 
-	got, err := repo.GetAccountByID(context.Background(), uuid.NewString())
-
+	got, err := repo.GetAccountByID(ctx, uuid.NewString())
 	if err != nil || got != nil {
-		t.Fatalf("got (%v, %v), want (nil, nil)", got, err)
+		t.Fatalf("by id: got (%v, %v), want (nil, nil)", got, err)
+	}
+	acc, hash, err := repo.GetCredentialsByEmail(ctx, "nobody@example.com")
+	if err != nil || acc != nil || hash != nil {
+		t.Fatalf("by email: got (%v, %q, %v), want (nil, nil, nil)", acc, hash, err)
 	}
 }
 
 func TestPostgresConstraints(t *testing.T) {
 	repo := newTestRepository(t)
 	ctx := context.Background()
-	acc := Account{ID: uuid.NewString(), Name: "Ana"}
-	if err := repo.PutAccount(ctx, acc); err != nil {
+	acc := newAccount("Ana")
+	if err := repo.PutAccount(ctx, acc, testHash); err != nil {
 		t.Fatal(err)
 	}
 
-	t.Run("duplicate id is rejected", func(t *testing.T) {
-		if err := repo.PutAccount(ctx, Account{ID: acc.ID, Name: "Otra"}); err == nil {
-			t.Fatal("want primary key violation")
+	t.Run("duplicate email is ErrEmailTaken", func(t *testing.T) {
+		other := newAccount("Otra")
+		other.Email = acc.Email
+		if err := repo.PutAccount(ctx, other, testHash); !errors.Is(err, ErrEmailTaken) {
+			t.Fatalf("error = %v, want %v", err, ErrEmailTaken)
+		}
+	})
+	t.Run("duplicate id is not ErrEmailTaken", func(t *testing.T) {
+		other := newAccount("Otra")
+		other.ID = acc.ID
+		if err := repo.PutAccount(ctx, other, testHash); err == nil || errors.Is(err, ErrEmailTaken) {
+			t.Fatalf("error = %v, want a primary key violation", err)
 		}
 	})
 	t.Run("name over 24 characters is rejected by the database", func(t *testing.T) {
 		// The service validates this first; the column is the last line of defense
-		if err := repo.PutAccount(ctx, Account{ID: uuid.NewString(), Name: strings.Repeat("a", 25)}); err == nil {
+		if err := repo.PutAccount(ctx, newAccount(strings.Repeat("a", 25)), testHash); err == nil {
 			t.Fatal("want value too long error")
 		}
 	})
+	t.Run("email in upper case is rejected by the database", func(t *testing.T) {
+		// Otherwise the unique constraint would let Ana@x.com and ana@x.com both in
+		other := newAccount("Ana")
+		other.Email = strings.ToUpper(other.Email)
+		if err := repo.PutAccount(ctx, other, testHash); err == nil {
+			t.Fatal("want check constraint violation")
+		}
+	})
+	t.Run("unknown role is rejected by the database", func(t *testing.T) {
+		other := newAccount("Ana")
+		other.Role = "superuser"
+		if err := repo.PutAccount(ctx, other, testHash); err == nil {
+			t.Fatal("want check constraint violation")
+		}
+	})
 	t.Run("non UUID id is rejected", func(t *testing.T) {
-		if err := repo.PutAccount(ctx, Account{ID: "not-a-uuid", Name: "Ana"}); err == nil {
+		other := newAccount("Ana")
+		other.ID = "not-a-uuid"
+		if err := repo.PutAccount(ctx, other, testHash); err == nil {
 			t.Fatal("want invalid uuid error")
 		}
 	})
@@ -115,8 +163,8 @@ func TestPostgresListAndCountAccounts(t *testing.T) {
 	// UUIDv7 ids are time ordered, so ORDER BY id returns them in creation order
 	var ids []string
 	for i := 0; i < 5; i++ {
-		acc := Account{ID: uuid.Must(uuid.NewV7()).String(), Name: "Cuenta"}
-		if err := repo.PutAccount(ctx, acc); err != nil {
+		acc := newAccount("Cuenta")
+		if err := repo.PutAccount(ctx, acc, testHash); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, acc.ID)
@@ -164,32 +212,44 @@ func TestPostgresCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if err := repo.PutAccount(ctx, Account{ID: uuid.NewString(), Name: "Ana"}); err == nil {
+	if err := repo.PutAccount(ctx, newAccount("Ana"), testHash); err == nil {
 		t.Fatal("want error with cancelled context")
 	}
 }
 
 func TestServiceWithPostgres(t *testing.T) {
-	s := NewService(newTestRepository(t))
+	s := testService(t, newTestRepository(t), "lucia@example.com")
 	ctx := context.Background()
 
-	created, err := s.PostAccount(ctx, "  Lucía Gómez  ")
+	registered, err := s.Register(ctx, "  Lucía Gómez  ", "Lucia@Example.com", validPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.GetAccountByID(ctx, created.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Name != "Lucía Gómez" {
-		t.Errorf("name = %q, want trimmed name", got.Name)
+	if _, err := s.Register(ctx, "Otra", "LUCIA@example.com", validPassword); !errors.Is(err, ErrEmailTaken) {
+		t.Fatalf("second registration: error = %v, want %v", err, ErrEmailTaken)
 	}
 
+	session, err := s.Login(ctx, "lucia@example.com", validPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Account{ID: registered.Account.ID, Name: "Lucía Gómez", Email: "lucia@example.com", Role: RoleAdmin}
+	if session.Account != want {
+		t.Errorf("logged in as %+v, want %+v", session.Account, want)
+	}
+	if _, err := s.Login(ctx, "lucia@example.com", "wrong password"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Errorf("wrong password: error = %v", err)
+	}
+
+	got, err := s.GetAccountByID(ctx, want.ID)
+	if err != nil || *got != want {
+		t.Errorf("got (%+v, %v), want %+v", got, err, want)
+	}
 	accounts, total, err := s.ListAccounts(ctx, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 1 || len(accounts) != 1 {
-		t.Errorf("got %d accounts, total %d; want 1 and 1", len(accounts), total)
+	if total != 1 || len(accounts) != 1 || accounts[0] != want {
+		t.Errorf("got %+v, total %d; want [%+v] and 1", accounts, total, want)
 	}
 }

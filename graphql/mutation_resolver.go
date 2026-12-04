@@ -12,18 +12,32 @@ type mutationResolver struct {
 	server *Server
 }
 
-func (r *mutationResolver) CreateAccount(ctx context.Context, input AccountInput) (*Account, error) {
+func (r *mutationResolver) Register(ctx context.Context, input RegisterInput) (*AuthPayload, error) {
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 
-	acc, err := r.server.accountClient.PostAccount(ctx, input.Name)
+	session, err := r.server.accountClient.Register(ctx, input.Name, input.Email, input.Password)
 	if err != nil {
-		return nil, grpcError("create account", err)
+		return nil, grpcError("register", err)
 	}
-	return &Account{ID: acc.ID, Name: acc.Name}, nil
+	return toAuthPayload(session), nil
+}
+
+func (r *mutationResolver) Login(ctx context.Context, input LoginInput) (*AuthPayload, error) {
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
+
+	session, err := r.server.accountClient.Login(ctx, input.Email, input.Password)
+	if err != nil {
+		return nil, grpcError("login", err)
+	}
+	return toAuthPayload(session), nil
 }
 
 func (r *mutationResolver) CreateProduct(ctx context.Context, input ProductInput) (*Product, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 
@@ -35,6 +49,10 @@ func (r *mutationResolver) CreateProduct(ctx context.Context, input ProductInput
 }
 
 func (r *mutationResolver) CreateOrder(ctx context.Context, input OrderInput) (*Order, error) {
+	user, err := currentUser(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 
@@ -49,7 +67,7 @@ func (r *mutationResolver) CreateOrder(ctx context.Context, input OrderInput) (*
 		})
 	}
 
-	o, err := r.server.orderClient.PostOrder(ctx, input.AccountID, products)
+	o, err := r.server.orderClient.PostOrder(ctx, user.AccountID, products)
 	if err != nil {
 		return nil, grpcError("create order", err)
 	}
@@ -57,6 +75,9 @@ func (r *mutationResolver) CreateOrder(ctx context.Context, input OrderInput) (*
 }
 
 func (r *mutationResolver) RequestProductImageUpload(ctx context.Context, input ImageUploadInput) (*ImageUpload, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 
@@ -84,6 +105,9 @@ func (r *mutationResolver) RequestProductImageUpload(ctx context.Context, input 
 }
 
 func (r *mutationResolver) ConfirmProductImageUpload(ctx context.Context, input ProductImageInput) (*Product, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 
@@ -95,6 +119,9 @@ func (r *mutationResolver) ConfirmProductImageUpload(ctx context.Context, input 
 }
 
 func (r *mutationResolver) RemoveProductImage(ctx context.Context, input ProductImageInput) (*Product, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 

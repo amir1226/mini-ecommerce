@@ -3,7 +3,21 @@ scalar Time
 type Account {
   id: String!
   name: String!
+  email: String!
+  "customer or admin"
+  role: String!
   orders: [Order!]!
+}
+
+"""
+A logged in account. Send the token in the Authorization header of the next
+requests: "Authorization: Bearer <token>".
+"""
+type AuthPayload {
+  token: String!
+  "The token is not accepted after this time; log in again"
+  expiresAt: Time!
+  account: Account!
 }
 
 type Product {
@@ -60,8 +74,16 @@ input PaginationInput {
   take: Int
 }
 
-input AccountInput {
+input RegisterInput {
   name: String!
+  email: String!
+  "At least 8 characters"
+  password: String!
+}
+
+input LoginInput {
+  email: String!
+  password: String!
 }
 
 input ProductInput {
@@ -86,13 +108,21 @@ input OrderProductInput {
   quantity: Int!
 }
 
+"The order is created for the account that is logged in"
 input OrderInput {
-  accountId: String!
   products: [OrderProductInput!]!
 }
 
+"""
+Who can call what:
+- anyone: register, login
+- logged in: createOrder
+- admin: createProduct and the image mutations
+"""
 type Mutation {
-  createAccount(input: AccountInput!): Account
+  register(input: RegisterInput!): AuthPayload!
+  login(input: LoginInput!): AuthPayload!
+
   createProduct(input: ProductInput!): Product
   createOrder(input: OrderInput!): Order
 
@@ -121,7 +151,15 @@ type ProductPage {
   hasMore: Boolean!
 }
 
+"""
+Who can call what:
+- anyone: products
+- logged in: me
+- admin: accounts
+"""
 type Query {
+  "The account that is logged in"
+  me: Account!
   accounts(pagination: PaginationInput, id: String): AccountPage!
   products(pagination: PaginationInput, query: String, id: String): ProductPage!
 }

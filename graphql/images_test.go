@@ -62,7 +62,7 @@ func TestRequestProductImageUpload(t *testing.T) {
 		}
 	}
 
-	env.gql.MustPost(`mutation { requestProductImageUpload(input: {productId: "p1", contentType: "image/png"}) {
+	env.admin.MustPost(`mutation { requestProductImageUpload(input: {productId: "p1", contentType: "image/png"}) {
 		url key maxBytes expiresAt fields { name value } } }`, &r)
 
 	got := r.RequestProductImageUpload
@@ -93,13 +93,13 @@ func TestConfirmAndRemoveProductImage(t *testing.T) {
 	}
 
 	var confirmed struct{ ConfirmProductImageUpload product }
-	env.gql.MustPost(`mutation { confirmProductImageUpload(input: {productId: "p1", key: "uploads/k.png"}) { id images { key url } } }`, &confirmed)
+	env.admin.MustPost(`mutation { confirmProductImageUpload(input: {productId: "p1", key: "uploads/k.png"}) { id images { key url } } }`, &confirmed)
 	if p := confirmed.ConfirmProductImageUpload; len(p.Images) != 1 || p.Images[0].URL != "http://img/products/k.png" {
 		t.Errorf("confirm returned %+v", p)
 	}
 
 	var removed struct{ RemoveProductImage product }
-	env.gql.MustPost(`mutation { removeProductImage(input: {productId: "p1", key: "products/k.png"}) { id images { key } } }`, &removed)
+	env.admin.MustPost(`mutation { removeProductImage(input: {productId: "p1", key: "products/k.png"}) { id images { key } } }`, &removed)
 	// No images is an empty list, not null
 	if p := removed.RemoveProductImage; p.ID != "p1" || p.Images == nil || len(p.Images) != 0 {
 		t.Errorf("remove returned %+v", p)
@@ -135,7 +135,7 @@ func TestImageMutationErrors(t *testing.T) {
 				env.catalog.imageErr = tt.err
 				var r map[string]any
 
-				err := env.gql.Post(mutation, &r)
+				err := env.admin.Post(mutation, &r)
 
 				if err == nil || !strings.Contains(err.Error(), tt.wantMsg) {
 					t.Fatalf("error = %v, want %q", err, tt.wantMsg)
@@ -163,7 +163,7 @@ func TestProductsIncludeImages(t *testing.T) {
 		}
 	}
 
-	env.gql.MustPost(`{ products { items { id images { key url } } } }`, &r, client.Path("/"))
+	env.admin.MustPost(`{ products { items { id images { key url } } } }`, &r, client.Path("/"))
 
 	items := r.Products.Items
 	if len(items) != 2 || len(items[0].Images) != 2 || items[0].Images[1].URL != "http://img/2" {

@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/amir1226/mini-ecommerce/account"
 	"github.com/amir1226/mini-ecommerce/catalog"
 	"github.com/amir1226/mini-ecommerce/order"
 	"google.golang.org/grpc/codes"
@@ -20,12 +21,12 @@ func withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // grpcError turns a gRPC error into a client-friendly error.
-// Validation and not-found messages are passed through; anything else is
-// logged and hidden behind a generic message.
+// Errors caused by the request (validation, not found, wrong credentials...)
+// are passed through; anything else is logged and hidden behind a generic message.
 func grpcError(op string, err error) error {
 	st := status.Convert(err)
 	switch st.Code() {
-	case codes.InvalidArgument, codes.NotFound, codes.FailedPrecondition:
+	case codes.InvalidArgument, codes.NotFound, codes.FailedPrecondition, codes.AlreadyExists, codes.Unauthenticated:
 		return errors.New(st.Message())
 	default:
 		log.Printf("%s: %v", op, err)
@@ -91,4 +92,12 @@ func toGraphQLProduct(p catalog.Product) *Product {
 		Price:       p.Price,
 		Images:      images,
 	}
+}
+
+func toGraphQLAccount(a account.Account) *Account {
+	return &Account{ID: a.ID, Name: a.Name, Email: a.Email, Role: a.Role}
+}
+
+func toAuthPayload(s *account.Session) *AuthPayload {
+	return &AuthPayload{Token: s.Token, ExpiresAt: s.ExpiresAt, Account: toGraphQLAccount(s.Account)}
 }

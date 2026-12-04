@@ -6,10 +6,6 @@ import (
 	"time"
 )
 
-type AccountInput struct {
-	Name string `json:"name"`
-}
-
 type AccountPage struct {
 	Items []*Account `json:"items"`
 	// Total number of accounts
@@ -17,6 +13,15 @@ type AccountPage struct {
 	Skip    int  `json:"skip"`
 	Take    int  `json:"take"`
 	HasMore bool `json:"hasMore"`
+}
+
+// A logged in account. Send the token in the Authorization header of the next
+// requests: "Authorization: Bearer <token>".
+type AuthPayload struct {
+	Token string `json:"token"`
+	// The token is not accepted after this time; log in again
+	ExpiresAt time.Time `json:"expiresAt"`
+	Account   *Account  `json:"account"`
 }
 
 type FormField struct {
@@ -43,6 +48,15 @@ type ImageUploadInput struct {
 	ContentType string `json:"contentType"`
 }
 
+type LoginInput struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+// Who can call what:
+// - anyone: register, login
+// - logged in: createOrder
+// - admin: createProduct and the image mutations
 type Mutation struct {
 }
 
@@ -53,9 +67,9 @@ type Order struct {
 	Products   []*OrderedProduct `json:"products"`
 }
 
+// The order is created for the account that is logged in
 type OrderInput struct {
-	AccountID string               `json:"accountId"`
-	Products  []*OrderProductInput `json:"products"`
+	Products []*OrderProductInput `json:"products"`
 }
 
 type OrderProductInput struct {
@@ -110,5 +124,16 @@ type ProductPage struct {
 	HasMore bool `json:"hasMore"`
 }
 
+// Who can call what:
+// - anyone: products
+// - logged in: me
+// - admin: accounts
 type Query struct {
+}
+
+type RegisterInput struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	// At least 8 characters
+	Password string `json:"password"`
 }

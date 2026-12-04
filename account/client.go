@@ -2,6 +2,7 @@ package account
 
 import (
 	"context"
+	"time"
 
 	"github.com/amir1226/mini-ecommerce/account/pb"
 	"google.golang.org/grpc"
@@ -34,15 +35,20 @@ func (c *Client) Close() {
 	c.conn.Close()
 }
 
-func (c *Client) PostAccount(ctx context.Context, name string) (*Account, error) {
-	r, err := c.service.PostAccount(
-		ctx,
-		&pb.PostAccountRequest{Name: name},
-	)
+func (c *Client) Register(ctx context.Context, name, email, password string) (*Session, error) {
+	r, err := c.service.Register(ctx, &pb.RegisterRequest{Name: name, Email: email, Password: password})
 	if err != nil {
 		return nil, err
 	}
-	return &Account{ID: r.GetAccount().GetId(), Name: r.GetAccount().GetName()}, nil
+	return fromProtoSession(r), nil
+}
+
+func (c *Client) Login(ctx context.Context, email, password string) (*Session, error) {
+	r, err := c.service.Login(ctx, &pb.LoginRequest{Email: email, Password: password})
+	if err != nil {
+		return nil, err
+	}
+	return fromProtoSession(r), nil
 }
 
 func (c *Client) GetAccount(ctx context.Context, id string) (*Account, error) {
@@ -53,7 +59,8 @@ func (c *Client) GetAccount(ctx context.Context, id string) (*Account, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Account{ID: r.GetAccount().GetId(), Name: r.GetAccount().GetName()}, nil
+	acc := fromProtoAccount(r.GetAccount())
+	return &acc, nil
 }
 
 func (c *Client) GetAccounts(ctx context.Context, skip uint32, take uint32) ([]*Account, int, error) {
@@ -69,7 +76,20 @@ func (c *Client) GetAccounts(ctx context.Context, skip uint32, take uint32) ([]*
 	}
 	accounts := make([]*Account, len(r.Accounts))
 	for i, a := range r.Accounts {
-		accounts[i] = &Account{ID: a.GetAccount().GetId(), Name: a.GetAccount().GetName()}
+		acc := fromProtoAccount(a.GetAccount())
+		accounts[i] = &acc
 	}
 	return accounts, int(r.GetTotal()), nil
+}
+
+func fromProtoAccount(a *pb.Account) Account {
+	return Account{ID: a.GetId(), Name: a.GetName(), Email: a.GetEmail(), Role: a.GetRole()}
+}
+
+func fromProtoSession(r *pb.AuthResponse) *Session {
+	return &Session{
+		Account:   fromProtoAccount(r.GetAccount()),
+		Token:     r.GetToken(),
+		ExpiresAt: time.Unix(r.GetExpiresAt(), 0).UTC(),
+	}
 }

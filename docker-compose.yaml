@@ -1,6 +1,11 @@
 # Local development environment.
 # Credentials below are for local use only.
 
+# Secret that signs the login tokens: the account service issues them and the
+# gateway verifies them, so both need the same value. Override it with
+# JWT_SECRET in .env (at least 32 characters).
+x-jwt-secret: &jwt-secret ${JWT_SECRET:-local-development-secret-not-for-production}
+
 services:
   account:
     build:
@@ -12,6 +17,9 @@ services:
     environment:
       DATABASE_URL: postgres://account:account@account_db:5432/account?sslmode=disable
       PORT: 50051
+      JWT_SECRET: *jwt-secret
+      # Accounts registered with these emails are admins (the seed creates this one)
+      ADMIN_EMAILS: admin@example.com
     ports:
       - "50051:50051"
     restart: on-failure
@@ -74,6 +82,7 @@ services:
       ACCOUNT_SERVICE_URL: account:50051
       CATALOG_SERVICE_URL: catalog:50052
       ORDER_SERVICE_URL: order:50053
+      JWT_SECRET: *jwt-secret
     ports:
       - "8080:8080"
     restart: on-failure

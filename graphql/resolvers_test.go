@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/99designs/gqlgen/client"
-	"github.com/99designs/gqlgen/graphql/handler"
+	"github.com/amir1226/mini-ecommerce/account"
 	accountpb "github.com/amir1226/mini-ecommerce/account/pb"
 	catalogpb "github.com/amir1226/mini-ecommerce/catalog/pb"
 	orderpb "github.com/amir1226/mini-ecommerce/order/pb"
@@ -26,6 +28,8 @@ type fakeAccounts struct {
 	mu       sync.Mutex
 	accounts []*accountpb.Account
 	lastReq  *accountpb.GetAccountsRequest
+
+	registerReqs []*accountpb.RegisterRequest
 }
 
 func (s *fakeAccounts) GetAccount(ctx context.Context, r *accountpb.GetAccountRequest) (*accountpb.GetAccountResponse, error) {
@@ -48,11 +52,30 @@ func (s *fakeAccounts) GetAccounts(ctx context.Context, r *accountpb.GetAccounts
 	return &accountpb.GetAccountsResponse{Accounts: out, Total: int32(len(s.accounts))}, nil
 }
 
-func (s *fakeAccounts) PostAccount(ctx context.Context, r *accountpb.PostAccountRequest) (*accountpb.PostAccountResponse, error) {
+func (s *fakeAccounts) Register(ctx context.Context, r *accountpb.RegisterRequest) (*accountpb.AuthResponse, error) {
+	s.mu.Lock()
+	s.registerReqs = append(s.registerReqs, r)
+	s.mu.Unlock()
 	if r.Name == "" {
 		return nil, status.Error(codes.InvalidArgument, "account name must be between 1 and 24 characters")
 	}
-	return &accountpb.PostAccountResponse{Account: &accountpb.Account{Id: "new", Name: r.Name}}, nil
+	if r.Email == "taken@example.com" {
+		return nil, status.Error(codes.AlreadyExists, "email already registered")
+	}
+	return &accountpb.AuthResponse{
+		Account:   &accountpb.Account{Id: "new", Name: r.Name, Email: r.Email, Role: "customer"},
+		Token:     "token-new",
+		ExpiresAt: 1795400000,
+	}, nil
+}
+
+func (s *fakeAccounts) Login(ctx context.Context, r *accountpb.LoginRequest) (*accountpb.AuthResponse, error) {
+	for _, a := range s.accounts {
+		if a.Email == r.Email && r.Password == "right password" {
+			return &accountpb.AuthResponse{Account: a, Token: "token-" + a.Id, ExpiresAt: 1795400000}, nil
+		}
+	}
+	return nil, status.Error(codes.Unauthenticated, "invalid email or password")
 }
 
 type fakeCatalog struct {
@@ -119,7 +142,13 @@ func (s *fakeOrders) GetOrdersForAccount(ctx context.Context, r *orderpb.GetOrde
 }
 
 type gatewayEnv struct {
+	// gql sends requests without a token; customer and admin send them with the
+	// token of account "a1" (customer) and "admin-1" (admin)
 	gql      *client.Client
+	customer *client.Client
+	admin    *client.Client
+	tokens   *account.Tokens
+	handler  http.Handler
 	accounts *fakeAccounts
 	catalog  *fakeCatalog
 	orders   *fakeOrders
@@ -149,13 +178,39 @@ func newGatewayEnv(t *testing.T) *gatewayEnv {
 	catAddr := startFake(t, func(s *grpc.Server) { catalogpb.RegisterCatalogServiceServer(s, env.catalog) })
 	ordAddr := startFake(t, func(s *grpc.Server) { orderpb.RegisterOrderServiceServer(s, env.orders) })
 
-	server, err := NewGraphQLServer(accAddr, catAddr, ordAddr)
+	tokens, err := account.NewTokens(testSecret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.tokens = tokens
+	server, err := NewGraphQLServer(accAddr, catAddr, ordAddr, tokens)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(server.Close)
-	env.gql = client.New(handler.NewDefaultServer(server.ToExecutableSchema()))
+	env.handler = server.Handler()
+	env.gql = client.New(env.handler)
+	env.customer = env.client(t, "a1", account.RoleCustomer)
+	env.admin = env.client(t, "admin-1", account.RoleAdmin)
 	return env
+}
+
+// client returns a client that sends a valid token for the account
+func (e *gatewayEnv) client(t *testing.T, accountID, role string) *client.Client {
+	t.Helper()
+	return client.New(e.handler, e.as(t, accountID, role))
+}
+
+const testSecret = "a-test-secret-that-is-long-enough-for-hs256"
+
+// as returns a client option that sends a valid token for the account
+func (e *gatewayEnv) as(t *testing.T, accountID, role string) client.Option {
+	t.Helper()
+	token, _, err := e.tokens.Issue(account.Account{ID: accountID, Role: role})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client.AddHeader("Authorization", "Bearer "+token)
 }
 
 func (e *gatewayEnv) addProducts(names ...string) {
@@ -277,7 +332,7 @@ func TestAccountsWithOrders(t *testing.T) {
 			}
 		}
 	}
-	env.gql.MustPost(`{ accounts { total items { name orders { createdAt totalPrice products { quantity } } } } }`, &resp)
+	env.admin.MustPost(`{ accounts { total items { name orders { createdAt totalPrice products { quantity } } } } }`, &resp)
 
 	items := resp.Accounts.Items
 	if resp.Accounts.Total != 2 || len(items) != 2 {
@@ -303,7 +358,7 @@ func TestAccountsWithOrders(t *testing.T) {
 				Items []struct{ Name string }
 			}
 		}
-		env.gql.MustPost(`{ accounts { total items { name } } }`, &r)
+		env.admin.MustPost(`{ accounts { total items { name } } }`, &r)
 		if env.orders.getCalls != 0 {
 			t.Errorf("order service called %d times", env.orders.getCalls)
 		}
@@ -311,7 +366,7 @@ func TestAccountsWithOrders(t *testing.T) {
 
 	t.Run("missing account id", func(t *testing.T) {
 		var r struct{ Accounts struct{ Total int } }
-		err := env.gql.Post(`{ accounts(id: "zzz") { total } }`, &r)
+		err := env.admin.Post(`{ accounts(id: "zzz") { total } }`, &r)
 		if err == nil || !strings.Contains(err.Error(), "account not found") {
 			t.Fatalf("error = %v, want account not found", err)
 		}
@@ -321,19 +376,11 @@ func TestAccountsWithOrders(t *testing.T) {
 func TestMutations(t *testing.T) {
 	env := newGatewayEnv(t)
 
-	t.Run("create account validation error is passed through", func(t *testing.T) {
-		var r struct{ CreateAccount struct{ ID string } }
-		err := env.gql.Post(`mutation { createAccount(input: {name: ""}) { id } }`, &r)
-		if err == nil || !strings.Contains(err.Error(), "between 1 and 24") {
-			t.Fatalf("error = %v", err)
-		}
-	})
-
 	for _, qty := range []int{0, -1} {
 		t.Run(fmt.Sprintf("create order rejects quantity %d before calling the order service", qty), func(t *testing.T) {
 			env.orders.postReqs = nil
 			var r struct{ CreateOrder struct{ ID string } }
-			err := env.gql.Post(`mutation($q: Int!) { createOrder(input: {accountId: "a1", products: [{id: "p", quantity: $q}]}) { id } }`,
+			err := env.customer.Post(`mutation($q: Int!) { createOrder(input: {products: [{id: "p", quantity: $q}]}) { id } }`,
 				&r, client.Var("q", qty))
 			if err == nil || !strings.Contains(err.Error(), "quantity must be greater than 0") {
 				t.Fatalf("error = %v", err)
@@ -355,7 +402,7 @@ func TestMutations(t *testing.T) {
 				}
 			}
 		}
-		env.gql.MustPost(`mutation { createOrder(input: {accountId: "a1", products: [{id: "p1", quantity: 2}, {id: "p2", quantity: 1}]}) { id products { id quantity } } }`, &r)
+		env.customer.MustPost(`mutation { createOrder(input: {products: [{id: "p1", quantity: 2}, {id: "p2", quantity: 1}]}) { id products { id quantity } } }`, &r)
 
 		req := env.orders.postReqs[0]
 		if req.AccountId != "a1" || len(req.Products) != 2 || req.Products[0].Quantity != 2 || req.Products[1].ProductId != "p2" {
@@ -366,9 +413,10 @@ func TestMutations(t *testing.T) {
 		}
 	})
 
-	t.Run("create order for a missing account", func(t *testing.T) {
+	t.Run("create order for an account that no longer exists", func(t *testing.T) {
 		var r struct{ CreateOrder struct{ ID string } }
-		err := env.gql.Post(`mutation { createOrder(input: {accountId: "missing", products: [{id: "p", quantity: 1}]}) { id } }`, &r)
+		// A valid token whose account was deleted after logging in
+		err := env.client(t, "missing", account.RoleCustomer).Post(`mutation { createOrder(input: {products: [{id: "p", quantity: 1}]}) { id } }`, &r)
 		if err == nil || !strings.Contains(err.Error(), "account not found") {
 			t.Fatalf("error = %v", err)
 		}
@@ -378,7 +426,7 @@ func TestMutations(t *testing.T) {
 		// The gateway does not duplicate this rule; the order service rejects it (tested there)
 		env.orders.postReqs = nil
 		var r struct{ CreateOrder struct{ ID string } }
-		_ = env.gql.Post(`mutation { createOrder(input: {accountId: "a1", products: []}) { id } }`, &r)
+		_ = env.customer.Post(`mutation { createOrder(input: {products: []}) { id } }`, &r)
 		if len(env.orders.postReqs) != 1 {
 			t.Errorf("order service calls = %d, want 1", len(env.orders.postReqs))
 		}

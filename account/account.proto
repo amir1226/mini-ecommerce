@@ -7,16 +7,28 @@ option go_package = "github.com/amir1226/mini-ecommerce/account/pb";
 message Account {
   string id = 1;
   string name = 2;
+  string email = 3;
+  // "customer" or "admin"
+  string role = 4;
 }
 
-
-
-message PostAccountRequest {
+message RegisterRequest {
   string name = 1;
+  string email = 2;
+  string password = 3;
 }
 
-message PostAccountResponse {
+message LoginRequest {
+  string email = 1;
+  string password = 2;
+}
+
+// The account and a signed token (JWT) that identifies it
+message AuthResponse {
   Account account = 1;
+  string token = 2;
+  // Unix seconds
+  int64 expires_at = 3;
 }
 
 message GetAccountRequest {
@@ -38,7 +50,9 @@ message GetAccountsResponse {
 }
 
 service AccountService {
-  rpc PostAccount(PostAccountRequest) returns (PostAccountResponse);
+  // Creates an account with a password and logs it in
+  rpc Register(RegisterRequest) returns (AuthResponse);
+  rpc Login(LoginRequest) returns (AuthResponse);
   rpc GetAccount(GetAccountRequest) returns (GetAccountResponse);
   rpc GetAccounts(GetAccountsRequest) returns (GetAccountsResponse);
 }

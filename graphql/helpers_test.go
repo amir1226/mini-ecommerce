@@ -72,6 +72,8 @@ func TestGRPCError(t *testing.T) {
 	}{
 		{"invalid argument passes the message", status.Error(codes.InvalidArgument, "price must be positive"), "price must be positive"},
 		{"not found passes the message", status.Error(codes.NotFound, "account not found"), "account not found"},
+		{"already exists passes the message", status.Error(codes.AlreadyExists, "email already registered"), "email already registered"},
+		{"unauthenticated passes the message", status.Error(codes.Unauthenticated, "invalid email or password"), "invalid email or password"},
 		{"internal is hidden", status.Error(codes.Internal, "pq: password authentication failed"), "internal error"},
 		{"unavailable is hidden", status.Error(codes.Unavailable, "connection refused 10.0.0.3:50051"), "internal error"},
 		{"deadline is hidden", status.Error(codes.DeadlineExceeded, "context deadline exceeded"), "internal error"},

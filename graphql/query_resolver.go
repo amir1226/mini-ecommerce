@@ -8,7 +8,25 @@ type queryResolver struct {
 	server *Server
 }
 
+func (r *queryResolver) Me(ctx context.Context) (*Account, error) {
+	user, err := currentUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := withTimeout(ctx)
+	defer cancel()
+
+	acc, err := r.server.accountClient.GetAccount(ctx, user.AccountID)
+	if err != nil {
+		return nil, grpcError("get account", err)
+	}
+	return toGraphQLAccount(*acc), nil
+}
+
 func (r *queryResolver) Accounts(ctx context.Context, pagination *PaginationInput, id *string) (*AccountPage, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
 	ctx, cancel := withTimeout(ctx)
 	defer cancel()
 
@@ -19,7 +37,7 @@ func (r *queryResolver) Accounts(ctx context.Context, pagination *PaginationInpu
 			return nil, grpcError("get account", err)
 		}
 		return &AccountPage{
-			Items: []*Account{{ID: acc.ID, Name: acc.Name}},
+			Items: []*Account{toGraphQLAccount(*acc)},
 			Total: 1,
 			Take:  1,
 		}, nil
@@ -33,7 +51,7 @@ func (r *queryResolver) Accounts(ctx context.Context, pagination *PaginationInpu
 
 	accounts := make([]*Account, 0, len(accountList))
 	for _, a := range accountList {
-		accounts = append(accounts, &Account{ID: a.ID, Name: a.Name})
+		accounts = append(accounts, toGraphQLAccount(*a))
 	}
 	return &AccountPage{
 		Items:   accounts,
