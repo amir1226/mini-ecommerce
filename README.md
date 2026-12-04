@@ -28,10 +28,10 @@ its data store; a GraphQL gateway is the single entry point for clients.
 
 | Service                  | Responsibility                                                     | Storage           |
 |--------------------------|--------------------------------------------------------------------|-------------------|
-| [`account`](account/)    | Create, get and list accounts                                      | PostgreSQL        |
+| [`account`](account/)    | Accounts, register and login with email and password (issues JWTs) | PostgreSQL        |
 | [`catalog`](catalog/)    | Create, get, list and search products; product images             | Elasticsearch, S3 |
 | [`order`](order/)        | Create orders and list them by account (calls account and catalog) | PostgreSQL        |
-| [`graphql`](graphql/)    | Public GraphQL API that aggregates the services                    | —                 |
+| [`graphql`](graphql/)    | Public GraphQL API that aggregates the services; checks the tokens | —                 |
 
 Each service has its own README with its rules, API and configuration.
 
@@ -87,7 +87,9 @@ docker compose up -d --build
 `docker compose up` and exits:
 
 - with empty databases (first start, or after `docker compose down -v`) it creates sample
-  accounts, products with an image each, and orders;
+  accounts, products with an image each, and orders. The accounts log in with
+  `ana@example.com` / `password123` (and the other names of the
+  [seed](scripts/seed/main.go)); the admin with `admin@example.com` / `admin-password`;
 - with existing data it creates nothing, and only replaces product images whose files
   were lost (the local S3 keeps files in memory, see [infra/s3](infra/s3/)).
 
@@ -105,8 +107,11 @@ A first query for the Playground:
 }
 ```
 
-More examples in [graphql/](graphql/). The gRPC servers have reflection enabled, so they can
-also be called directly with [grpcurl](https://github.com/fullstorydev/grpcurl):
+Viewing products needs no login; orders need a logged in account and creating products an
+admin: how to log in and send the token is in [graphql/](graphql/#authentication), with more
+examples.
+
+The gRPC servers have reflection enabled, so they can also be called directly with [grpcurl](https://github.com/fullstorydev/grpcurl):
 
 ```sh
 grpcurl -plaintext localhost:50051 list
